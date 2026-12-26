@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(Kitsmith VERSION 1.0.0 LANGUAGES C CXX)
+project(Kitsmith VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,13 +32,13 @@ else()
     FetchContent_MakeAvailable(juce)
 endif()
 
-set(RIGSMITH_VERSION "0.32.1")
+set(RIGSMITH_VERSION "0.33.0")
 if(KITSMITH_RIGSMITH_DIR)
     set(RIGSMITH_DIR ${KITSMITH_RIGSMITH_DIR})
 else()
     FetchContent_Declare(rigsmith
         GIT_REPOSITORY https://github.com/brown111723/rigsmith.git
-        GIT_TAG ff2275c572188718724129269de62a62da016215
+        GIT_TAG 8f2eff6cd63701e65062018fe601168ed74d8cd2
         SOURCE_SUBDIR _sources_only_)
     FetchContent_MakeAvailable(rigsmith)
     set(RIGSMITH_DIR ${rigsmith_SOURCE_DIR})

@@ -259,7 +259,7 @@ bool Designed::fromSource (const juce::String& s, Designed& d)
 
 juce::String Designed::describe() const
 {
-    juce::String b = base.startsWith ("perc:") ? base.substring (5) : base.startsWith ("hybrid:") ? juce::String ("hybrid ") + base.fromFirstOccurrenceOf ("hybrid:", false, false).upToFirstOccurrenceOf (":", false, false)
+    juce::String b = base.startsWith ("perc:") ? base.substring (5) : base.startsWith ("bank:") ? base.fromLastOccurrenceOf ("/", false, false) : base.startsWith ("hybrid:") ? juce::String ("hybrid ") + base.fromFirstOccurrenceOf ("hybrid:", false, false).upToFirstOccurrenceOf (":", false, false)
                    : base.startsWith ("synth:") ? juce::String ("synth ") + base.fromFirstOccurrenceOf ("synth:", false, false).upToFirstOccurrenceOf (":", false, false)
                    : juce::File (base).getFileNameWithoutExtension();
     const int n = 1 + juce::roundToInt (players * 7.0f);
@@ -567,6 +567,7 @@ struct Brutal
     int variant, driveMode;   // driveMode: the Drive effect's mode (0 Tape .. 5 Destroy, 6 Grind)
     const char* chain;
     float punish, twist;
+    int palette = 0;   // 1 junkyard, 2 machine, 3 bone and wood: Rigsmith's designed foley and metals on the top pads
 };
 
 DesignedKit buildBrutal (const char* name, const char* blurb, const char* category, const Brutal& b, int seed)
@@ -663,6 +664,50 @@ DesignedKit buildBrutal (const char* name, const char* blurb, const char* catego
     // 15 braam / sub drop: the low growl under a downbeat
     const auto braam = hyb (v == 2 ? Hybrid::Sub : Hybrid::Braam, b.tone * 0.6f, 0.9f, juce::jmin (1.0f, b.room + 0.2f), g, 0.7f, 0.3f, 0.5f, v);
     pad (15, v == 2 ? "808 Drop" : "Braam", { { braam.toSource(), 0, 0, 0 } }, { drive (-30.0f, 40.0f) });
+
+    // the palettes: Rigsmith's designed sounds (bank:) over the drums, processed in the kit's character
+    auto bank = [&] (const char* ref, float extraGrit = 0.0f, float room = -1.0f, float tune = 0.0f, float len = 1.0f)
+    { return des (juce::String ("bank:") + ref, c, s(), 0.0f, room >= 0.0f ? room : b.room * 0.5f, extraGrit, tune, 0.0f, false, len); };
+    auto addLayer = [&] (int i, const juce::String& src, float gain) { k.pads[(size_t) i].layers.push_back ({ src, gain, 0, 0 }); };
+    if (b.palette == 1)
+    {
+        addLayer (0, bank ("Clangs/Dumpster Slam", 0.3f, b.room * 0.3f, -2.0f, 0.5f), -6.0f);
+        addLayer (1, bank ("Clangs/Locker Bang", 0.3f), -4.0f);
+        pad (4, "Bolt Hat", { { bank ("Clangs/Bolt Hit", 0.2f, -1.0f, 5.0f, 0.3f), 0, 0, 0 } }, { fx (FT::Crush, 7, 9000, 50, -3) });
+        pad (5, "Gravel", { { bank ("Foley/Gravel Step", 0.1f), 0, 0, 0 } });
+        pad (6, "Chain Hat", { { bank ("Foley/Chain Rattle", 0.2f, -1.0f, 0.0f, 0.4f), 0, 0, 0 } }, { fx (FT::Filter, 3500, 25, 2, 30) });
+        pad (11, "Junk Clang", { { bank ("Clangs/Junk Clang", 0.2f), 0, 0, 0 } }, { drive (-30.0f) });
+        pad (12, "Wrench", { { bank ("Clangs/Wrench Drop", 0.1f, -1.0f, 0.0f, 0.6f), 0, 0, 0 } });
+        pad (13, "Sheet Metal", { { bank ("Clangs/Sheet Metal Hit", 0.3f), 0, 0, 0 } }, { drive (-10.0f, 50.0f) });
+        pad (14, "Glass Crunch", { { bank ("Foley/Glass Crunch", 0.1f), 0, 0, 0 } });
+        pad (15, "Steel Door", { { bank ("Impacts/Steel Door Hit", 0.3f, juce::jmin (1.0f, b.room + 0.2f)), 0, 0, 0 } }, { clip (6.0f) });
+    }
+    else if (b.palette == 2)
+    {
+        addLayer (0, bank ("Industrial/Hydraulic Press", 0.3f, b.room * 0.2f, 0.0f, 0.2f), -6.0f);
+        addLayer (1, bank ("Foley/Steam Burst", 0.2f, b.room * 0.3f, 0.0f, 0.25f), -6.0f);
+        pad (4, "Servo Tick", { { bank ("Clangs/Bolt Hit", 0.3f, -1.0f, 7.0f, 0.25f), 0, 0, 0 } }, { fx (FT::Crush, 6, 8000, 60, -3) });
+        pad (5, "Steam Hat", { { bank ("Foley/Steam Burst", 0.1f, -1.0f, 0.0f, 0.3f), 0, 0, 0 } });
+        pad (6, "Pressure Hat", { { bank ("Foley/Pressure Release", 0.2f, -1.0f, 0.0f, 0.35f), 0, 0, 0 } }, { fx (FT::Filter, 4500, 30, 2, 50) });
+        pad (11, "Anvil Tone", { { bank ("Metals/Anvil Tone", 0.2f), 0, 0, 0 } }, { fx (FT::Crush, 9, 14000, 40, -2) });
+        pad (12, "Brake Tone", { { bank ("Metals/Brake Drum Tone", 0.2f), 0, 0, 0 } });
+        pad (13, "Piston", { { bank ("Industrial/Hydraulic Press", 0.3f, -1.0f, 0.0f, 0.4f), 0, 0, 0 } }, { drive (-20.0f) });
+        pad (14, "Glitch", { { bank ("Risers & FX/Glitch Stutter", 0.2f), 0, 0, 0 } });
+        pad (15, "808 Slam", { { bank ("Impacts/Distorted 808", 0.2f, b.room * 0.3f), 0, 0, 0 } }, { clip (6.0f) });
+    }
+    else if (b.palette == 3)
+    {
+        addLayer (1, bank ("Foley/Bone Crack", 0.2f), -4.0f);
+        pad (2, "Skull Knock", { { bank ("Foley/Skull Knock", 0.1f), 0, 0, 0 } });
+        pad (3, "Footstep Stomp", { { bank ("Foley/Footstep Heavy", 0.2f, -1.0f, -2.0f), 0, 0, 0 }, { stomp.toSource(), -6.0f, 0, 0 } }, { drive (-30.0f) });
+        pad (4, "Wood Tick", { { bank ("Foley/Wood Knock", 0.0f, -1.0f, 7.0f, 0.4f), 0, 0, 0 } });
+        pad (5, "Rubble", { { bank ("Foley/Gravel Step", 0.1f), 0, 0, 0 } });
+        pad (6, "Cloth Swish", { { bank ("Foley/Cloth Swish", 0.0f), 0, 0, 0 } });
+        pad (11, "Bone Crack", { { bank ("Foley/Bone Crack", 0.2f, -1.0f, -3.0f), 0, 0, 0 } }, { drive (-30.0f, 50.0f) });
+        pad (12, "Door Thud", { { bank ("Foley/Door Thud", 0.2f), 0, 0, 0 } });
+        pad (13, "Blade", { { bank ("Foley/Blade Scrape", 0.1f, -1.0f, 0.0f, 0.6f), 0, 0, 0 } });
+        pad (14, "Whoosh", { { bank ("Foley/Whoosh Short", 0.0f), 0, 0, 0 } });
+    }
     return k;
 }
 
@@ -693,7 +738,36 @@ const std::vector<DesignedKit>& brutalKitList()
         buildBrutal ("Pulse Reactor", "Tight, dry and mechanical: built for sequenced pulses", "Industrial", { 0.55f, 0.35f, 1.0f, 0.15f, 0.55f, 0.0f, 0.7f, 1.0f, 0, 3, "Analog Chain", 35, 10 }, 221),
         buildBrutal ("Cinder Dome", "Gladiator arena: big skins, stomps and roaring braams", "Trailer Ensemble", { 0.6f, 0.1f, 0.85f, 0.75f, 0.75f, 0.9f, 0.45f, -2.0f, 1, 5, "Arena", 35, 0 }, 222),
         buildBrutal ("Night Terror", "Quiet then violent: brittle hats, sub drops, screaming metal", "Brutal Hybrid", { 0.7f, 0.5f, 0.85f, 0.5f, 0.85f, 0.2f, 0.35f, -2.0f, 2, 6, "Dark Room", 40, 25 }, 223),
-        buildBrutal ("Killing Floor", "The industrial-metal kit: acoustic drums through a broken console", "Industrial", { 0.9f, 0.55f, 1.0f, 0.25f, 0.55f, 0.0f, 0.5f, -1.0f, 0, 5, "Smashed", 55, 5 }, 224) };
+        buildBrutal ("Killing Floor", "The industrial-metal kit: acoustic drums through a broken console", "Industrial", { 0.9f, 0.55f, 1.0f, 0.25f, 0.55f, 0.0f, 0.5f, -1.0f, 0, 5, "Smashed", 55, 5 }, 224),
+        // (v1.1) with Rigsmith's designed foley and metals: junkyards, machines, bones and wood
+        buildBrutal ("Junkyard Riot", "Dumpster slams, bolts, chains and sheet metal on a slammed kit", "Brutal Hybrid", { 0.8f, 0.4f, 0.95f, 0.3f, 0.5f, 0.1f, 0.55f, 0.0f, 0, 5, "Industrial Crush", 50, 5, 1 }, 225),
+        buildBrutal ("Scrap Cathedral", "Junk metal in a stone hall: huge, clanging and ugly", "Trailer Ensemble", { 0.5f, 0.1f, 0.8f, 0.85f, 0.6f, 0.7f, 0.45f, -2.0f, 1, 1, "Huge Hall", 30, 0, 1 }, 226),
+        buildBrutal ("Rust Belt", "A rusted factory kit: hydraulic presses, steam and anvils", "Industrial", { 0.7f, 0.35f, 0.9f, 0.35f, 0.5f, 0.1f, 0.5f, -1.0f, 0, 3, "Industrial Crush", 45, 10, 2 }, 227),
+        buildBrutal ("Assembly Line", "Machines that keep time: servos, pistons and glitches", "Industrial", { 0.55f, 0.4f, 1.0f, 0.2f, 0.6f, 0.0f, 0.65f, 1.0f, 2, 3, "Analog Chain", 35, 15, 2 }, 228),
+        buildBrutal ("Ossuary", "Bones, skulls and footsteps in a crypt", "Ritual & Tribal", { 0.4f, 0.15f, 0.8f, 0.6f, 0.5f, 0.5f, 0.3f, -3.0f, 4, 1, "Dark Room", 25, 10, 3 }, 229),
+        buildBrutal ("Bonefire", "Tribal skins, bone cracks and wood: a ritual by the fire", "Ritual & Tribal", { 0.5f, 0.1f, 0.85f, 0.4f, 0.6f, 0.8f, 0.4f, -1.0f, 4, 5, "Punish Bus", 35, 0, 3 }, 230),
+        buildBrutal ("Mech Warfare", "Giant robots fighting: pistons, metal and 808 slams", "Brutal Hybrid", { 0.85f, 0.35f, 1.0f, 0.4f, 0.85f, 0.3f, 0.5f, -1.0f, 1, 5, "Punish Bus", 55, 10, 2 }, 231),
+        buildBrutal ("Breach", "Doors blown open: steel doors, glass and a slammed kit", "Brutal Hybrid", { 0.75f, 0.3f, 0.95f, 0.4f, 0.6f, 0.2f, 0.55f, 0.0f, 0, 5, "Smashed", 50, 5, 1 }, 232),
+        buildBrutal ("Grimdark", "The darkest war drums: low, distorted, slow and enormous", "Trailer Ensemble", { 0.75f, 0.1f, 0.85f, 0.85f, 0.9f, 0.9f, 0.25f, -5.0f, 1, 6, "Doom Weight", 45, 0 }, 233),
+        buildBrutal ("Pit Fighter", "A dirty, close metal kit for breakdowns", "Doom & Metal", { 0.85f, 0.3f, 1.0f, 0.2f, 0.55f, 0.0f, 0.6f, -1.0f, 3, 5, "Metal Bus", 50, 0 }, 234),
+        buildBrutal ("Necrotic", "Slow, rotten doom: sub braams and burnt chinas", "Doom & Metal", { 0.8f, 0.4f, 0.8f, 0.6f, 0.95f, 0.2f, 0.25f, -4.0f, 3, 6, "Doom Weight", 50, 15 }, 235),
+        buildBrutal ("Hailstorm", "Hard, fast and bright: metal kit with crushed tops", "Doom & Metal", { 0.75f, 0.5f, 1.0f, 0.25f, 0.45f, 0.0f, 0.85f, 1.0f, 3, 4, "Metal Bus", 40, 0 }, 236),
+        buildBrutal ("Ghost Protocol", "Spy-thriller hybrid: tight 808s, glitches and ticking metal", "Hybrid Trap", { 0.5f, 0.45f, 0.9f, 0.3f, 0.85f, 0.0f, 0.65f, 0.0f, 2, 3, "Analog Chain", 30, 20, 2 }, 237),
+        buildBrutal ("Dread Drill", "Drill-style 808s and cracks, dark and sparse", "Hybrid Trap", { 0.6f, 0.35f, 0.95f, 0.25f, 1.0f, 0.1f, 0.5f, -1.0f, 2, 2, "Smashed", 35, 10 }, 238),
+        buildBrutal ("Cyber Riot", "Neon city riot: glitched 808s and junk metal", "Hybrid Trap", { 0.7f, 0.6f, 0.95f, 0.3f, 0.9f, 0.2f, 0.7f, 1.0f, 2, 5, "Lo-fi Bunker", 45, 20, 1 }, 239),
+        buildBrutal ("Iron Throne", "Royal war drums: ensembles, gongs and booms in a great hall", "Trailer Ensemble", { 0.45f, 0.05f, 0.85f, 0.9f, 0.75f, 0.95f, 0.45f, -2.0f, 1, 0, "Trailer Glue", 25, 0 }, 240),
+        buildBrutal ("Spice Caravan", "Desert hands and low skins with wind and wood", "Ritual & Tribal", { 0.3f, 0.05f, 0.75f, 0.85f, 0.8f, 0.75f, 0.3f, -3.0f, 4, 0, "Huge Hall", 20, 5, 3 }, 241),
+        buildBrutal ("Kraken", "Deep-sea doom: subs, slow skins and metal groans", "Doom & Metal", { 0.7f, 0.2f, 0.8f, 0.7f, 1.0f, 0.4f, 0.2f, -5.0f, 3, 1, "Doom Weight", 40, 15, 1 }, 242),
+        buildBrutal ("Interrogation", "A cold room: knocks, chains and a single brutal kick", "Industrial", { 0.6f, 0.3f, 0.95f, 0.3f, 0.6f, 0.0f, 0.4f, -2.0f, 0, 2, "Dark Room", 35, 0, 3 }, 243),
+        buildBrutal ("Blackout", "The power cut: crushed kit, static and steel doors", "Industrial", { 0.75f, 0.7f, 0.9f, 0.35f, 0.6f, 0.1f, 0.4f, -1.0f, 0, 4, "Lo-fi Bunker", 45, 15, 1 }, 244),
+        buildBrutal ("Siege Engine", "Catapults and rams: huge booms, chains and wood", "Trailer Ensemble", { 0.55f, 0.1f, 0.85f, 0.75f, 0.85f, 0.85f, 0.4f, -2.0f, 1, 1, "Trailer Glue", 35, 0, 3 }, 245),
+        buildBrutal ("Overclocked", "A machine pushed past red: pistons, grind and glitches", "Brutal Hybrid", { 0.95f, 0.5f, 1.0f, 0.25f, 0.7f, 0.0f, 0.6f, 0.0f, 0, 6, "Industrial Crush", 60, 20, 2 }, 246),
+        buildBrutal ("Last Stand", "Heroic and desperate: marching ensembles, punchy and driven", "Trailer Ensemble", { 0.55f, 0.05f, 0.95f, 0.6f, 0.65f, 0.85f, 0.55f, 0.0f, 1, 5, "Punish Bus", 40, 0 }, 247),
+        buildBrutal ("Torture Chamber", "Chains, blades, bones and a crushed kick", "Brutal Hybrid", { 0.8f, 0.45f, 0.9f, 0.4f, 0.6f, 0.1f, 0.35f, -2.0f, 0, 6, "Dark Room", 45, 10, 3 }, 248),
+        buildBrutal ("Void Walker", "Sparse, huge and strange: reverses, subs and metal in a void", "Brutal Hybrid", { 0.5f, 0.3f, 0.75f, 0.95f, 0.9f, 0.4f, 0.3f, -3.0f, 2, 1, "Huge Hall", 30, 30 }, 249),
+        buildBrutal ("Gear Grinder", "A rhythm of teeth and gears: tight, clanking and slammed", "Industrial", { 0.8f, 0.35f, 1.0f, 0.2f, 0.55f, 0.0f, 0.65f, 1.0f, 0, 6, "Smashed", 50, 10, 2 }, 250),
+        buildBrutal ("Tomb Raiders", "Ancient ritual drums, bones and dust in a buried temple", "Ritual & Tribal", { 0.45f, 0.1f, 0.8f, 0.75f, 0.65f, 0.7f, 0.35f, -2.0f, 4, 1, "Dark Room", 25, 5, 3 }, 251),
+        buildBrutal ("Shrapnel", "Explosive and metallic: impacts, glass and junk", "Brutal Hybrid", { 0.85f, 0.4f, 0.95f, 0.45f, 0.75f, 0.2f, 0.6f, 0.0f, 1, 5, "Industrial Crush", 55, 5, 1 }, 252) };
     return kits;
 }
 } // namespace

@@ -7,10 +7,13 @@ It's built for dark, heavy, rhythmic music: game and film scores, industrial, me
 are inspired by the big hybrid drum libraries (Heavyocity's Damage, Damage 2 and Oblivion): punchy, dirty and
 aggressive.
 
-- **89 kits in 13 categories**: Brutal Hybrid, Trailer Ensemble, Hybrid Trap, Doom & Metal, Industrial, Ritual &
-  Tribal, Cinematic, Hybrid, Metal, Rock, Pop & Punk, Indie, Electronic & Synth. 24 of them are new brutal kits:
+- **117 kits in 13 categories**: Brutal Hybrid, Trailer Ensemble, Hybrid Trap, Doom & Metal, Industrial, Ritual &
+  Tribal, Cinematic, Hybrid, Metal, Rock, Pop & Punk, Indie, Electronic & Synth. 52 of them are brutal kits:
   the real kit and big ensemble drums slammed through drive, crush, Punish and clipping, with hybrid layers (subs,
-  cracks, braams, glitches, metal) under and over every hit.
+  cracks, braams, glitches, metal) under and over every hit. 28 of those also use Rigsmith's designed foley and
+  metals (junkyard clangs, chains, steam, pistons, bones, wood).
+- **Any of Rigsmith's sounds on a pad**: `bank:` sources play its designed metals, clangs, impacts, foley, drones
+  and FX, and its recorded instruments.
 - **A browser** (BROWSE): every kit by category and tags (genre, mood, character, intensity, style), a search and
   favourites. **The dice follow it**: filter to Industrial + Distorted and every roll breeds a new kit from those
   kits, pad by pad, their effects and master chain with them. Locked pads stay.

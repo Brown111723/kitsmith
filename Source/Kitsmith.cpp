@@ -1,4 +1,5 @@
 #include "Kitsmith.h"
+#include "Engine/Synth.h"   // Rigsmith's banks (bank: sources)
 #include "KitDesign.h"
 #include <map>
 #include <set>
@@ -260,7 +261,7 @@ Sample::Ptr loadSample (const juce::String& source)
 {
     static std::map<juce::String, Sample::Ptr> cache;
     static juce::CriticalSection cacheLock;
-    const bool isSynth = source.startsWith ("synth:") || source.startsWith ("hybrid:") || source.startsWith ("perc:") || source.startsWith ("designed:");
+    const bool isSynth = source.startsWith ("synth:") || source.startsWith ("hybrid:") || source.startsWith ("perc:") || source.startsWith ("designed:") || source.startsWith ("bank:");
     const auto key = isSynth ? source : source + "|" + juce::String (juce::File (source).getLastModificationTime().toMilliseconds());
     {
         const juce::ScopedLock sl (cacheLock);
@@ -273,6 +274,13 @@ Sample::Ptr loadSample (const juce::String& source)
     {
         if (! loadPerc (source.substring (5), s->audio, s->rate)) return nullptr;
         s->name = source.substring (5);
+    }
+    else if (source.startsWith ("bank:"))
+    {
+        // Rigsmith's banks: the designed metals, clangs, impacts, foley, drones and FX, and the recorded instruments
+        const auto* e = rig::keys::findBank (source.substring (5));
+        if (e == nullptr || ! e->sample || ! rig::keys::readBankAudio (*e, s->audio, s->rate)) return nullptr;
+        s->name = e->name;
     }
     else if (source.startsWith ("designed:"))
     {
