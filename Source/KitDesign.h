@@ -61,6 +61,7 @@ struct DesignedKit
         float tune = 0, pan = 0, volDb = 0, decayPct = 100;
         int mode = 0;   // 0 stack, 1 round-robin, 2 random, 3 band-split (layers: low, mid, high)
         float xLo = 180.0f, xHi = 2500.0f;
+        bool level = false;   // volDb is its volume as it is (measured), not worked out from the layers
     };
     juce::String name, blurb, masterChain { "Analog Chain" };
     juce::String category { "Cinematic" };   // the kit menu's group: Rock, Metal, Pop & Punk, Indie, Industrial, Cinematic ...

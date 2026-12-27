@@ -1,5 +1,7 @@
 #include "KitBrowser.h"
 #include "Kitsmith.h"
+#include "KitDrums.h"
+#include "KitDice.h"
 
 namespace ts::kit
 {
@@ -177,6 +179,12 @@ const std::vector<KitInfo>& kitLibrary()
         juce::StringArray acoustic, brutal;
         for (auto& a : acousticKits()) acoustic.add (a.name);
         for (auto& b : brutalKits()) brutal.add (b.name);
+        for (auto& m : modelledKits())
+        {
+            auto k = infoFor (m.name, m.category, m.blurb, "Modelled");
+            for (auto& g : juce::StringArray::fromTokens (m.tags, ";", "")) { const auto t = tokens (g.substring (2)); if (g.startsWith ("g=")) k.genre = t; if (g.startsWith ("m=")) k.mood = t; if (g.startsWith ("c=")) k.character = t; if (g.startsWith ("x=")) k.intensity = t[0]; }
+            v.push_back (k);
+        }
         for (auto& d : designedKits())
             v.push_back (infoFor (d.name, d.category, d.blurb, acoustic.contains (d.name) ? "Acoustic" : brutal.contains (d.name) ? "Brutal" : "Designed"));
         for (auto& h : hybridKits()) v.push_back (infoFor (h.name, kitCategory (h.name), h.blurb, "Hybrid"));
@@ -215,7 +223,7 @@ const std::vector<std::pair<juce::String, juce::StringArray>>& kitTagGroups()
     {
         std::vector<std::pair<juce::String, juce::StringArray>> out { { "Genre", {} }, { "Mood", {} }, { "Character", {} },
                                                                       { "Intensity", { "Soft", "Moderate", "Strong", "Heavy", "Extreme" } },
-                                                                      { "Style", { "Brutal", "Designed", "Hybrid", "Acoustic", "Classic" } } };
+                                                                      { "Style", { "Modelled", "Brutal", "Designed", "Hybrid", "Acoustic", "Classic" } } };
         for (auto& k : kitLibrary())
         {
             for (auto& t : k.genre) out[0].second.addIfNotAlreadyThere (t);
@@ -284,6 +292,7 @@ void toggleKitFavourite (const juce::String& name)
 //==============================================================================
 DesignedKit kitSnapshot (const juce::String& name)
 {
+    for (auto& m : modelledKits()) if (name == m.name) return modelledKit (m);
     for (auto& d : designedKits()) if (d.name == name) return d;
     for (auto& h : hybridKits())
         if (h.name == name)
@@ -312,10 +321,12 @@ namespace
 {
 float jitter (juce::Random& r, float v, float amount, float lo = 0.0f, float hi = 1.0f) { return juce::jlimit (lo, hi, v + (r.nextFloat() * 2.0f - 1.0f) * amount); }
 
+}
 /** A source, a little different: its characters nudged, a new seed (another take of the same idea). */
 juce::String nudgeSource (const juce::String& src, juce::Random& r, float n)
 {
     if (n <= 0.0f) return src;
+    if (Live::isLive (src)) return nudgeLive (src, r, n);
     Designed d;
     if (Designed::fromSource (src, d))
     {
@@ -343,6 +354,10 @@ juce::String nudgeSource (const juce::String& src, juce::Random& r, float n)
     return src;   // a recording or a file: as it is
 }
 
+DesignedKit::Pad nudgedPad (DesignedKit::Pad p, juce::Random& r, float n);
+namespace
+{
+
 DesignedKit::Pad nudgePad (DesignedKit::Pad p, juce::Random& r, float n)
 {
     for (auto& l : p.layers) { l.source = nudgeSource (l.source, r, n); l.gainDb = jitter (r, l.gainDb, n * 4.0f, -24.0f, 6.0f); }
@@ -355,6 +370,8 @@ DesignedKit::Pad nudgePad (DesignedKit::Pad p, juce::Random& r, float n)
     return p;
 }
 }
+
+DesignedKit::Pad nudgedPad (DesignedKit::Pad p, juce::Random& r, float n) { return nudgePad (std::move (p), r, n); }
 
 DesignedKit::Pad breedPad (const std::vector<int>& pool, int pad, juce::Random& r, float nudge)
 {

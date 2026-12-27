@@ -4,12 +4,18 @@
 set(KITSMITH_CORE_SOURCES
     ${KITSMITH_DIR}/Source/Kitsmith.cpp
     ${KITSMITH_DIR}/Source/KitFx.cpp
+    ${KITSMITH_DIR}/Source/KitLive.cpp
+    ${KITSMITH_DIR}/Source/KitDrums.cpp
+    ${KITSMITH_DIR}/Source/KitDice.cpp
     ${KITSMITH_DIR}/Source/KitDesign.cpp
     ${KITSMITH_DIR}/Source/KitAcoustic.cpp
     ${KITSMITH_DIR}/Source/KitBrowser.cpp
     ${KITSMITH_DIR}/Source/Hybrid.cpp)
 set(KITSMITH_GUI_SOURCES
-    ${KITSMITH_DIR}/Source/KitsmithEditor.cpp)
+    ${KITSMITH_DIR}/Source/KitsmithEditor.cpp
+    ${KITSMITH_DIR}/Source/KitUi.cpp
+    ${KITSMITH_DIR}/Source/KitPages.cpp
+    ${KITSMITH_DIR}/Source/KitPadPages.cpp)
 set(KITSMITH_INCLUDE_DIRS ${KITSMITH_DIR}/Source)
 # the recorded percussion and drums (VSCO 2 CE and others, public domain): see Resources/kit/README.md
 set(KITSMITH_DATA_FILES

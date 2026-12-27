@@ -5,6 +5,7 @@
 #include "KitFx.h"
 #include "KitDesign.h"
 #include "KitBrowser.h"
+#include "KitLive.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
 namespace ts
@@ -50,7 +51,15 @@ struct Layer
     bool locked = false;     // the dice leave this layer alone
     bool muted = false, solo = false;   // a soloed layer silences the pad's other (unsoloed) layers
     Sample::Ptr sample;
+    std::shared_ptr<Live> live;         // played, not played back: a modelled object or a wave (then there is no sample)
+    bool ready = false;                 // (its live one is prepared)
+    /** What it is now, as a source (a live layer's knobs move). */
+    juce::String current() const { return live != nullptr ? live->write() : source; }
+    juce::String name() const { return live != nullptr ? live->name() : sample != nullptr ? sample->name : "Missing: " + juce::File (source).getFileName(); }
+    bool ok() const { return live != nullptr || sample != nullptr; }
 };
+/** A layer from any source. ok() says whether there was one. */
+Layer makeLayer (const juce::String& source);
 
 /** The sample folders the dice choose from, and what's in them (scanned once, then cached). */
 struct Library
@@ -186,6 +195,18 @@ public:
     juce::String diceKit (int seed = -1);
     /** A new sound for one pad. */
     juce::String dicePiece (int pad, int seed = -1);
+    /** The dice as the window has them. amount: 0 a nudge (everything stays itself, its settings move), from about 0.4 on
+        parts are replaced, 1 anything. They follow the browser's filter; each is one step to undo; locks are kept. */
+    void rollKit (float amount);
+    void rollPad (int pad, float amount);
+    void rollLayer (int pad, int layer, float amount);
+    void rollFx (int pad, int slot, float amount);      // pad < 0: the master; slot < 0: all of them
+    /** The kits the dice breed from now (none: the old ways, by diceStyle). */
+    std::vector<int> dicePool() const;
+    /** How loud a few hits of it are together, in dB, with its Volume at 0 (worked out to one side). */
+    float loudness() const;
+    /** Puts a modelled drum (KitDrums.h) on a pad. */
+    void putDrum (int pad, int drum);
     /** The pad's (pad < 0: every unlocked pad's) settings. amount 1 = fresh, small = a subtle variation. */
     void diceSettings (int pad, float amount, int seed = -1);
     /** Routes each pad to its group's mixer output (Kick, Snare, Hats, Toms, Cymbals, Perc), or all back to Main. */
@@ -208,9 +229,22 @@ public:
     juce::AudioParameterFloat* decay = nullptr;    // x length
     juce::AudioParameterFloat* punish = nullptr;   // %: parallel crush (compression and saturation)
     juce::AudioParameterFloat* twist = nullptr;    // %: movement (hits dive and sweep through a filter)
+    juce::AudioParameterFloat* human = nullptr;    // %: how unlike each other the hits are
+
+    //--- undo ---------------------------------------------------------------------------------------
+    /** Remembers the kit as it is, before something changes it (message thread). */
+    void checkpoint();
+    bool undo();
+    bool redo();
+    bool canUndo() const { return ! undoStack.empty(); }
+    bool canRedo() const { return ! redoStack.empty(); }
+    /** The live layer itself, to turn its knobs (null: that layer is a sample). */
+    kit::Live* liveLayer (int pad, int layer) const;
+    /** One of its knobs has moved. */
+    void liveEdited() { edited(); }
     /** What the kit dice builds: classic drums (from your samples, or synthesised) or hybrid ones. */
-    enum DiceStyle { Classic = 0, Hybrid, Designed };
-    int diceStyle = Classic;
+    enum DiceStyle { Classic = 0, Hybrid, Designed, Modelled };
+    int diceStyle = Modelled;
 
     //--- the browser --------------------------------------------------------------------------------
     /** BROWSE's filter (category, tags, search, favourites). While it lets kits through and diceFollowsBrowser is
@@ -252,9 +286,16 @@ private:
         bool active = false, reverse = false, gated = false;
         BandSplit split;
     };
-    struct PadDsp { int rr = 0; bool wasActive = false; };
+    struct PadDsp { int rr = 0; bool wasActive = false; std::array<BandSplit, 16> split; };
     struct Fx;   // the pads' filter and EQ state
 
+    struct Sections { juce::ReferenceCountedObjectPtr<PadData> data; juce::String name; std::array<float, numPadParams> params {}; juce::StringArray fx; };
+    Sections keepSections (int pad) const;
+    void putBack (int pad, const Sections&);            // the locked ones
+    void varyPad (int pad, juce::Random&, float amount);
+    void varyFx (kit::FxSettings&, juce::Random&, float amount);
+    kit::DesignedKit::Pad breedOne (const std::vector<int>& pool, int pad, juce::Random&, float amount) const;
+    float padTune (int pad) const;
     void edited();
     void swapPad (int pad, juce::ReferenceCountedObjectPtr<PadData> next);
     void trigger (int pad, float velocity, int note);
@@ -276,6 +317,8 @@ private:
     juce::SpinLock stateLock;
     std::array<Voice, maxVoices> voices;
     std::array<PadDsp, numPads> dsp;
+    std::array<rig::RigBuses, numPads> buses;       // where a pad's live layers hear each other
+    void readyLive (PadData&);                      // its live layers, for this sample rate
     std::unique_ptr<Fx> fx;
     struct Master;   // Punish and Twist, per output pair
     std::unique_ptr<Master> masterFxState;
@@ -291,6 +334,7 @@ private:
     std::atomic<int> auditionNote { -1 };
     std::atomic<float> auditionVel { 0.8f };
     juce::Random rng;
+    std::vector<juce::String> undoStack, redoStack;
     double sr = 48000;
     int nextVoice = 0;
 };

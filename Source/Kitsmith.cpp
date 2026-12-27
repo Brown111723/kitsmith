@@ -1,4 +1,5 @@
 #include "Kitsmith.h"
+#include "KitDrums.h"
 #include "Engine/Synth.h"   // Rigsmith's banks (bank: sources)
 #include "KitDesign.h"
 #include <map>
@@ -257,8 +258,16 @@ static void makeThumb (Sample& s)
     }
 }
 
+Layer makeLayer (const juce::String& source)
+{
+    Layer l; l.source = source;
+    if (Live::isLive (source)) l.live = std::make_shared<Live> (source); else l.sample = loadSample (source);
+    return l;
+}
+
 Sample::Ptr loadSample (const juce::String& source)
 {
+    if (Live::isLive (source)) return nullptr;
     static std::map<juce::String, Sample::Ptr> cache;
     static juce::CriticalSection cacheLock;
     const bool isSynth = source.startsWith ("synth:") || source.startsWith ("hybrid:") || source.startsWith ("perc:") || source.startsWith ("designed:") || source.startsWith ("bank:");
@@ -372,7 +381,8 @@ juce::StringArray designedKitNames()
 }
 juce::StringArray factoryKits()
 {
-    auto k = classicKits();
+    juce::StringArray k; for (auto& m : modelledKits()) k.add (m.name);
+    k.addArray (classicKits());
     k.addArray (designedKitNames());
     for (auto& h : hybridKits()) k.add (h.name);
     return k;
@@ -578,9 +588,11 @@ KitsmithProcessor::KitsmithProcessor()
         add (pGate,    new juce::AudioParameterBool (pid ("gate"), n + "Gate", false));
         padData[(size_t) i] = new PadData();
     }
+    addParameter (human = new F (juce::ParameterID { "human", 1 }, "Human", R (0.0f, 100.0f, 0.1f), 35.0f, attr ("%")));
+    for (auto& b : buses) b.prepare (kit::Live::maxChunk);
     fx = std::make_unique<Fx>();
     masterFxState = std::make_unique<Master>();
-    loadFactoryKit ("Studio");
+    loadFactoryKit ("Room Tone Zero");
 }
 
 KitsmithProcessor::~KitsmithProcessor() = default;
@@ -622,8 +634,22 @@ void KitsmithProcessor::edited()
 std::vector<kit::Layer> KitsmithProcessor::getLayers (int pad) const { return padData[(size_t) pad]->layers; }
 int KitsmithProcessor::getLayerMode (int pad) const { return padData[(size_t) pad]->mode; }
 
+void KitsmithProcessor::readyLive (PadData& d)
+{
+    int slot = 0;
+    for (auto& l : d.layers) if (l.live != nullptr) { if (! l.ready) { l.live->prepare (sr); l.ready = true; } l.live->block.slot = slot % 4; ++slot; }
+}
+
+kit::Live* KitsmithProcessor::liveLayer (int pad, int layer) const
+{
+    if (! juce::isPositiveAndBelow (pad, numPads)) return nullptr;
+    const auto& v = padData[(size_t) pad]->layers;
+    return juce::isPositiveAndBelow (layer, (int) v.size()) ? v[(size_t) layer].live.get() : nullptr;
+}
+
 void KitsmithProcessor::swapPad (int pad, juce::ReferenceCountedObjectPtr<PadData> next)
 {
+    readyLive (*next);
     {
         const juce::SpinLock::ScopedLockType sl (stateLock);
         for (auto& v : voices) if (v.pad == pad) v.active = false;   // they point into the old samples
@@ -692,10 +718,8 @@ bool KitsmithProcessor::setSamples (int pad, const juce::StringArray& sources, b
     for (auto& src : sources)
     {
         if (d->layers.size() >= 16) break;
-        kit::Layer l;
-        l.source = src;
-        l.sample = kit::loadSample (src);
-        if (l.sample == nullptr) { if (error != nullptr) *error = "Couldn't read " + juce::File (src).getFileName(); continue; }
+        auto l = kit::makeLayer (src);
+        if (! l.ok()) { if (error != nullptr) *error = "Couldn't read " + juce::File (src).getFileName(); continue; }
         d->layers.push_back (std::move (l));
         ++loaded;
     }
@@ -727,11 +751,33 @@ void KitsmithProcessor::setLayer (int pad, int layer, const kit::Layer& s)
     swapPad (pad, d);
 }
 
+//==============================================================================
+void KitsmithProcessor::checkpoint()
+{
+    const auto now = toXml().toString (juce::XmlElement::TextFormat().singleLine());
+    if (! undoStack.empty() && undoStack.back() == now) return;
+    undoStack.push_back (now); if (undoStack.size() > 40) undoStack.erase (undoStack.begin());
+    redoStack.clear();
+}
+static bool goBack (KitsmithProcessor& k, std::vector<juce::String>& from, std::vector<juce::String>& to, const std::function<juce::String()>& now, const std::function<void (const juce::XmlElement&)>& put)
+{
+    juce::ignoreUnused (k);
+    const auto here = now();
+    while (! from.empty() && from.back() == here) from.pop_back();      // (nothing came of that one)
+    if (from.empty()) return false;
+    const auto s = from.back(); from.pop_back();
+    to.push_back (here);
+    if (auto x = juce::parseXML (s)) put (*x);
+    return true;
+}
+bool KitsmithProcessor::undo() { return goBack (*this, undoStack, redoStack, [this] { return toXml().toString (juce::XmlElement::TextFormat().singleLine()); }, [this] (const juce::XmlElement& x) { fromXml (x); edited(); }); }
+bool KitsmithProcessor::redo() { return goBack (*this, redoStack, undoStack, [this] { return toXml().toString (juce::XmlElement::TextFormat().singleLine()); }, [this] (const juce::XmlElement& x) { fromXml (x); edited(); }); }
+
 juce::String KitsmithProcessor::describePad (int pad) const
 {
     auto& d = *padData[(size_t) pad];
     if (d.layers.empty()) return "empty";
-    auto s = d.layers[0].sample != nullptr ? d.layers[0].sample->name : juce::String ("?");
+    auto s = d.layers[0].name();
     if (d.layers.size() > 1)
         s << " +" << (int) d.layers.size() - 1 << (d.mode == RoundRobin ? " round-robin" : d.mode == Random ? " random" : d.mode == Bands ? " band-split" : " layered");
     return s;
@@ -745,11 +791,9 @@ void KitsmithProcessor::applyDesignedPad (int i, const kit::DesignedKit::Pad& dp
     d->xLo = dp.xLo; d->xHi = dp.xHi;
     for (auto& ld : dp.layers)
     {
-        kit::Layer l;
-        l.source = ld.source;
+        auto l = kit::makeLayer (ld.source);
         l.gainDb = ld.gainDb; l.tune = ld.tune; l.pan = ld.pan; l.velLo = ld.velLo; l.velHi = ld.velHi;
-        l.sample = kit::loadSample (l.source);
-        if (l.sample != nullptr) d->layers.push_back (l);
+        if (l.ok()) d->layers.push_back (l);
     }
     auto& p = pads[(size_t) i];
     p.name = dp.label;
@@ -762,8 +806,11 @@ void KitsmithProcessor::applyDesignedPad (int i, const kit::DesignedKit::Pad& dp
     {
         float sum = 0.0f, most = 0.0f;
         for (auto& l : dp.layers) { const float g = juce::Decibels::decibelsToGain (l.gainDb); sum += g; most = juce::jmax (most, g); }
+        if (dp.level) p.setValue (pVol, dp.volDb);       // (measured: it is as loud as it should be)
+        else {
         const float lin = dp.mode == Stack ? sum : dp.mode == Bands ? most * 1.2f : most;
         p.setValue (pVol, dp.volDb - juce::Decibels::gainToDecibels (juce::jmax (0.1f, lin)) - 2.0f);
+        }
     }
     p.setValue (pDecay, dp.decayPct);
     for (int k = 0; k < numPadFx; ++k)
@@ -780,6 +827,7 @@ void KitsmithProcessor::applyDesignedPad (int i, const kit::DesignedKit::Pad& dp
         set.on = true;
         prepareSlot (i, k);
     }
+    readyLive (*d);
     const juce::SpinLock::ScopedLockType sl (stateLock);
     for (auto& v : voices) if (v.pad == i) v.active = false;
     std::swap (padData[(size_t) i], d);
@@ -803,12 +851,14 @@ void KitsmithProcessor::applyDesignedKit (const kit::DesignedKit& dk, bool keepL
     *punish = dk.punish;
     *twist = dk.twist;
     *volume = dk.volumeDb;
-    diceStyle = Designed;
+    { bool live = false; for (auto& p : dk.pads) for (auto& l : p.layers) live = live || kit::Live::isLive (l.source); diceStyle = live ? Modelled : Designed; }
     edited();
 }
 
 void KitsmithProcessor::loadFactoryKit (const juce::String& kitNameIn)
 {
+    for (auto& m : kit::modelledKits())
+        if (kitNameIn == m.name) { applyDesignedKit (kit::modelledKit (m), false); kitName = m.name; diceStyle = Modelled; edited(); return; }
     for (auto& dk : kit::designedKits())
         if (dk.name == kitNameIn)
         {
@@ -889,8 +939,7 @@ void KitsmithProcessor::loadFactoryKit (const juce::String& kitNameIn)
 
 std::vector<int> KitsmithProcessor::browserPool() const
 {
-    if (! diceFollowsBrowser || browserFilter.isEmpty()) return {};
-    return kit::filterKits (browserFilter);
+    return dicePool();
 }
 
 bool KitsmithProcessor::loadLibraryKit (int index)
@@ -915,6 +964,7 @@ juce::XmlElement KitsmithProcessor::toXml() const
     x.setAttribute ("decay", decay->get());
     x.setAttribute ("punish", punish->get());
     x.setAttribute ("twist", twist->get());
+    x.setAttribute ("human", human->get());
     x.setAttribute ("dice", diceStyle);
     x.setAttribute ("browseCategory", browserFilter.category);
     x.setAttribute ("browseTags", browserFilter.tags.joinIntoString ("|"));
@@ -935,7 +985,7 @@ juce::XmlElement KitsmithProcessor::toXml() const
         for (auto& l : padData[(size_t) i]->layers)
         {
             auto* e = p->createNewChildElement ("LAYER");
-            e->setAttribute ("src", l.source);
+            e->setAttribute ("src", l.current());
             e->setAttribute ("gain", l.gainDb); e->setAttribute ("pan", l.pan); e->setAttribute ("tune", l.tune);
             e->setAttribute ("lo", l.velLo); e->setAttribute ("hi", l.velHi);
             if (l.start > 0.0f) e->setAttribute ("start", l.start);
@@ -964,6 +1014,7 @@ void KitsmithProcessor::fromXml (const juce::XmlElement& x)
     *decay = (float) x.getDoubleAttribute ("decay", 1.0);
     *punish = (float) x.getDoubleAttribute ("punish", 0.0);
     *twist = (float) x.getDoubleAttribute ("twist", 0.0);
+    *human = (float) x.getDoubleAttribute ("human", 0.0);     // (a kit from before it plays as it did)
     diceStyle = x.getIntAttribute ("dice", Classic);
     browserFilter.category = x.getStringAttribute ("browseCategory");
     browserFilter.tags = juce::StringArray::fromTokens (x.getStringAttribute ("browseTags"), "|", "");
@@ -1002,8 +1053,7 @@ void KitsmithProcessor::fromXml (const juce::XmlElement& x)
         d->xLo = (float) p->getDoubleAttribute ("xlo", 180.0); d->xHi = (float) p->getDoubleAttribute ("xhi", 2500.0);
         for (auto* e : p->getChildWithTagNameIterator ("LAYER"))
         {
-            kit::Layer l;
-            l.source = e->getStringAttribute ("src");
+            auto l = kit::makeLayer (e->getStringAttribute ("src"));   // a missing file keeps its place (and its path) but is silent
             l.gainDb = (float) e->getDoubleAttribute ("gain"); l.pan = (float) e->getDoubleAttribute ("pan"); l.tune = (float) e->getDoubleAttribute ("tune");
             l.velLo = e->getIntAttribute ("lo", 1); l.velHi = e->getIntAttribute ("hi", 127);
             l.start = juce::jlimit (0.0f, 0.95f, (float) e->getDoubleAttribute ("start", 0.0));
@@ -1011,9 +1061,9 @@ void KitsmithProcessor::fromXml (const juce::XmlElement& x)
             l.locked = e->getBoolAttribute ("lock", false);
             l.muted = e->getBoolAttribute ("mute", false);
             l.solo = e->getBoolAttribute ("solo", false);
-            l.sample = kit::loadSample (l.source);   // a missing file keeps its place (and its path) but is silent
             d->layers.push_back (l);
         }
+        readyLive (*d);
         const juce::SpinLock::ScopedLockType sl (stateLock);
         for (auto& v : voices) if (v.pad == i) v.active = false;
         std::swap (padData[(size_t) i], d);
@@ -1129,7 +1179,7 @@ juce::String KitsmithProcessor::diceLayer (int pad, int layer, int seed)
     }
     pads[(size_t) pad].name = name;
     edited();
-    return name + ", layer " + juce::String (layer + 1) + ": " + (padData[(size_t) pad]->layers[(size_t) layer].sample != nullptr ? padData[(size_t) pad]->layers[(size_t) layer].sample->name : juce::String());
+    return name + ", layer " + juce::String (layer + 1) + ": " + padData[(size_t) pad]->layers[(size_t) layer].name();
 }
 
 void KitsmithProcessor::setSectionLocked (int pad, int section, bool l)
@@ -1428,6 +1478,10 @@ void KitsmithProcessor::prepareToPlay (double sampleRate, int maxBlock)
         for (auto& p : padUnits) for (auto& u : p) u.prepare (sr);
         for (auto& p : masterUnits) for (auto& u : p) u.prepare (sr);
     }
+    {
+        const juce::SpinLock::ScopedLockType sl (stateLock);
+        for (auto& d : padData) { for (auto& l : d->layers) l.ready = false; readyLive (*d); }
+    }
     for (int i = 0; i < numPads; ++i) for (int k = 0; k < numPadFx; ++k) prepareSlot (i, k);
     for (int k = 0; k < numMasterFx; ++k) prepareSlot (-1, k);
     reset();
@@ -1453,6 +1507,9 @@ void KitsmithProcessor::trigger (int pad, float velocity, int note)
     if (choke > 0)
         for (auto& v : voices)
             if (v.active && juce::roundToInt (pads[(size_t) v.pad].value (pChoke)) == choke) v.fadeStep = 1.0f / (float) (0.004 * sr);
+    if (choke > 0)
+        for (int i = 0; i < numPads; ++i)
+            if (i != pad && juce::roundToInt (pads[(size_t) i].value (pChoke)) == choke) for (auto& l : padData[(size_t) i]->layers) if (l.live != nullptr) l.live->choke();
     const int vel = juce::jlimit (1, 127, juce::roundToInt (velocity * 127.0f));
     std::array<int, 16> match {};
     int numMatch = 0;
@@ -1461,7 +1518,7 @@ void KitsmithProcessor::trigger (int pad, float velocity, int note)
     for (int i = 0; i < (int) d.layers.size() && numMatch < 16; ++i)
     {
         const auto& l = d.layers[(size_t) i];
-        if (l.sample == nullptr || l.muted || (anySolo && ! l.solo)) continue;
+        if (! l.ok() || l.muted || (anySolo && ! l.solo)) continue;
         if (vel >= l.velLo && vel <= l.velHi) match[(size_t) numMatch++] = i;
     }
     if (numMatch == 0) return;
@@ -1482,6 +1539,15 @@ void KitsmithProcessor::trigger (int pad, float velocity, int note)
     {
         const int li = match[(size_t) (first + k)];
         auto& l = d.layers[(size_t) li];
+        const float hum = human->get() * 0.01f;
+        if (l.live != nullptr)
+        {
+            auto& sp = dsp[(size_t) pad].split[(size_t) juce::jmin (li, 15)];
+            sp = {};
+            if (d.mode == Bands && d.layers.size() > 1) { sp.band = d.layers.size() == 2 ? (li == 0 ? 1 : 3) : juce::jmin (3, li + 1); sp.gLo = gLo; sp.gHi = d.layers.size() == 2 ? gLo : gHi; }
+            l.live->strike ({ juce::jlimit (0.0f, 1.0f, velocity), padTune + l.tune, juce::jlimit (0.02f, 3.0f, p.value (pDecay) * 0.01f * decay->get()), attackMs, hum, sens / 0.8f, gate }, rng);
+            continue;
+        }
         // a free voice, else the oldest
         Voice* v = nullptr;
         for (auto& c : voices) if (! c.active) { v = &c; break; }
@@ -1507,7 +1573,8 @@ void KitsmithProcessor::trigger (int pad, float velocity, int note)
         // Twist: the hit dives as it rings (up to about seven semitones over two seconds)
         const float tw = twist->get() * 0.01f;
         v->stepMul = tw > 0.001f ? std::pow (0.667, (double) tw / (2.0 * sr)) : 1.0;
-        const float g = level * juce::Decibels::decibelsToGain (l.gainDb);
+        if (hum > 0.0f) v->step *= std::exp2 ((rng.nextFloat() - 0.5f) * 0.6f * hum / 12.0f);
+        const float g = level * juce::Decibels::decibelsToGain (l.gainDb + (rng.nextFloat() - 0.5f) * 4.0f * hum);
         v->gainL = g * juce::jmin (1.0f, 1.0f - l.pan);
         v->gainR = g * juce::jmin (1.0f, 1.0f + l.pan);
         // the envelope
@@ -1548,6 +1615,7 @@ void KitsmithProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         {
             bool any = false;
             for (auto& v : voices) if (v.active && v.pad == pi) { any = true; break; }
+            for (auto& l : padData[(size_t) pi]->layers) any = any || (l.live != nullptr && l.live->sounding());
             auto& units = padUnits[(size_t) pi];
             bool ringing = false;
             for (int k = 0; k < numPadFx; ++k) if (padFxSet[(size_t) pi][(size_t) k].type.load (std::memory_order_relaxed) != kit::Fx::Off && units[(size_t) k].ringing()) ringing = true;
@@ -1590,6 +1658,20 @@ void KitsmithProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                     v.step *= v.stepMul;
                     ++v.age;
                     if (v.fade < 1.0e-4f || (v.stage >= 2 && v.env < 1.0e-4f)) { v.active = false; break; }
+                }
+            }
+            for (int li = 0; li < (int) padData[(size_t) pi]->layers.size(); ++li)
+            {
+                auto& l = padData[(size_t) pi]->layers[(size_t) li];
+                if (l.live == nullptr || ! l.live->sounding()) continue;
+                auto& sp = dsp[(size_t) pi].split[(size_t) juce::jmin (li, 15)];
+                const float g = juce::Decibels::decibelsToGain (l.gainDb), gl = g * juce::jmin (1.0f, 1.0f - l.pan), gr = g * juce::jmin (1.0f, 1.0f + l.pan);
+                for (int at = 0; at < len; at += kit::Live::maxChunk)
+                {
+                    const int m = juce::jmin (kit::Live::maxChunk, len - at);
+                    float a[kit::Live::maxChunk] {}, b[kit::Live::maxChunk] {};
+                    l.live->render (a, b, m, buses[(size_t) pi], bpm);
+                    for (int i = 0; i < m; ++i) { if (sp.band != 0) { a[i] = sp.process (a[i], 0); b[i] = sp.process (b[i], 1); } L[at + i] += a[i] * gl; R[at + i] += b[i] * gr; }
                 }
             }
             auto& p = pads[(size_t) pi];
@@ -1654,8 +1736,8 @@ void KitsmithProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     for (const auto meta : midi)
     {
         const auto m = meta.getMessage();
-        if (m.isAllSoundOff()) { for (auto& v : voices) v.active = false; continue; }
-        if (m.isAllNotesOff()) { for (auto& v : voices) if (v.gated && v.stage < 4) v.stage = 4; continue; }
+        if (m.isAllSoundOff()) { for (auto& v : voices) v.active = false; for (auto& d : padData) for (auto& l : d->layers) if (l.live != nullptr) l.live->choke(); continue; }
+        if (m.isAllNotesOff()) { for (auto& v : voices) if (v.gated && v.stage < 4) v.stage = 4; for (auto& d : padData) for (auto& l : d->layers) if (l.live != nullptr) l.live->letGo(); continue; }
         if (! m.isNoteOn() && ! m.isNoteOff()) continue;
         const int at = juce::jlimit (done, n, meta.samplePosition);
         render (done, at);
@@ -1663,6 +1745,7 @@ void KitsmithProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         if (m.isNoteOff())
         {
             for (auto& v : voices) if (v.active && v.gated && v.note == m.getNoteNumber() && v.stage < 4) v.stage = 4;
+            if (const int pi = padForNote (m.getNoteNumber()); pi >= 0 && pads[(size_t) pi].value (pGate) > 0.5f) for (auto& l : padData[(size_t) pi]->layers) if (l.live != nullptr) l.live->letGo();
             continue;
         }
         if (const int pi = padForNote (m.getNoteNumber()); pi >= 0) { trigger (pi, m.getFloatVelocity(), m.getNoteNumber()); masterFxState->hit = true; }

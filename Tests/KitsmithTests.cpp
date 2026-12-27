@@ -1,0 +1,147 @@
+// Kitsmith's checks: the modelled drums read as written, sit level, die away and never repeat themselves; every kit loads
+// and plays; the dice, the locks, undo, saving. Also: --trim (rewrites Source/DrumTrims.inc), --render <dir> [names...].
+#include "../Source/Kitsmith.h"
+#include "../Source/KitDrums.h"
+#include "../Source/KitDice.h"
+#include <chrono>
+#include <iostream>
+
+using namespace ts;
+using K = KitsmithProcessor;
+static int bad = 0, good = 0;
+static void check (bool ok, const juce::String& what) { if (ok) ++good; else ++bad; std::cout << (ok ? "ok:   " : "FAIL: ") << what << std::endl; }
+
+struct Take { std::vector<float> l, r; float peak = 0, loud = -200, tail = -200; bool finite = true; double cpu = 0; };
+struct Note { double at; int note; float vel; };
+static Take play (K& k, std::vector<Note> notes, double secs)
+{
+    juce::ScopedNoDenormals quick; Take t; const int block = 256, blocks = (int) (secs * 48000 / block);
+    const auto t0 = std::chrono::steady_clock::now();
+    juce::AudioBuffer<float> buf (juce::jmax (2, k.getTotalNumOutputChannels()), block);
+    for (int b = 0; b < blocks; ++b)
+    {
+        juce::MidiBuffer m; for (auto& n : notes) { const int s = (int) (n.at * 48000); if (s / block == b) { m.addEvent (juce::MidiMessage::noteOn (10, n.note, n.vel), s % block); } if ((s + 4800) / block == b) m.addEvent (juce::MidiMessage::noteOff (10, n.note), (s + 4800) % block); }
+        k.processBlock (buf, m);
+        t.l.insert (t.l.end(), buf.getReadPointer (0), buf.getReadPointer (0) + block); t.r.insert (t.r.end(), buf.getReadPointer (1), buf.getReadPointer (1) + block);
+    }
+    t.cpu = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() / secs * 100;
+    const int win = 2880; double sum = 0, best = 0;
+    for (size_t i = 0; i < t.l.size(); ++i)
+    {
+        if (! std::isfinite (t.l[i]) || ! std::isfinite (t.r[i])) t.finite = false;
+        t.peak = juce::jmax (t.peak, std::abs (t.l[i]), std::abs (t.r[i])); sum += 0.5 * (t.l[i] * t.l[i] + t.r[i] * t.r[i]);
+        if ((int) i >= win) sum -= 0.5 * (t.l[i - (size_t) win] * t.l[i - (size_t) win] + t.r[i - (size_t) win] * t.r[i - (size_t) win]);
+        best = juce::jmax (best, sum / win);
+    }
+    double e = 0; for (size_t i = t.l.size() - 4800; i < t.l.size(); ++i) e += t.l[i] * t.l[i];
+    t.loud = (float) (10 * std::log10 (best + 1e-20)); t.tail = (float) (10 * std::log10 (e / 4800 + 1e-20)); return t;
+}
+static void wav (const Take& t, const juce::File& f)
+{
+    f.deleteFile(); juce::AudioBuffer<float> b (2, (int) t.l.size()); b.copyFrom (0, 0, t.l.data(), b.getNumSamples()); b.copyFrom (1, 0, t.r.data(), b.getNumSamples());
+    juce::WavAudioFormat w; std::unique_ptr<juce::OutputStream> os = f.createOutputStream();
+    if (auto wr = w.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (48000).withNumChannels (2).withBitsPerSample (24))) wr->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+static double centre (const Take& t, double from, double to) { double a = 0, b = 0; float z = 0; for (int i = (int) (from * 48000); i < (int) (to * 48000); ++i) { const float x = t.l[(size_t) i]; a += std::abs (x - z); b += std::abs (x); z = x; } return b > 0 ? a / b * 48000 / 6.283 : 0; }
+static double unlike (const Take& t, double a, double b, double len) { double d = 0, e = 1e-12; const int x = (int) (a * 48000), y = (int) (b * 48000); for (int i = 0; i < (int) (len * 48000); ++i) { const float p = t.l[(size_t) (x + i)], q = t.l[(size_t) (y + i)]; d += (p - q) * (p - q); e += p * p + q * q; } return d / e; }
+
+static void alone (K& k, int drum, int pad) { k.loadMasterChain ("Clean"); *k.punish = 0; *k.twist = 0; *k.volume = 0; k.putDrum (pad, drum); k.getPad (pad).setValue (K::pVol, k.getPad (pad).value (K::pVol) - kit::drumLevel (kit::drums()[(size_t) drum].group)); k.getPad (pad).setValue (K::pPan, 0); }
+static std::vector<Note> groove() { std::vector<Note> v; for (int s = 0; s < 32; ++s) { const double t = 0.05 + s * 0.125; const int q = s % 16; if (q == 0 || q == 6 || q == 10) v.push_back ({ t, 36, 0.9f }); if (q == 4 || q == 12) v.push_back ({ t, 38, 0.9f }); v.push_back ({ t, q == 14 ? 46 : 42, q % 4 == 0 ? 0.8f : 0.5f }); if (s >= 28) v.push_back ({ t, 48 - (s - 28) % 3 * 3 - (s == 30 ? 1 : 0), 0.85f }); if (s == 0 || s == 16) v.push_back ({ t, 49, 0.9f }); } return v; }
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI init; const juce::StringArray args (argv + 1, argc - 1); const auto& ds = kit::drums();
+    if (args.contains ("--trim"))
+    {
+        juce::String inc ("// from KitsmithTests --trim: each drum as loud as the others\nstatic const DrumTrim drumTrims[] = {\n");
+        for (int i = 0; i < (int) ds.size(); ++i)
+        {
+            K k; k.prepareToPlay (48000, 256); const juce::String g (ds[(size_t) i].group); alone (k, i, 0); *k.human = 35;
+            const auto t = play (k, { { 0.02, 36, 0.9f } }, 4.0); float sum = 0, most = 0; for (int h = 0; h < 10; ++h) { const auto x = play (k, { { 0.02, 36, 0.9f } }, 2.6); sum += x.loud; most = juce::jmax (most, x.peak); } const float was = k.getLayers (0)[0].gainDb + k.getPad (0).value (K::pVol), pk = juce::Decibels::gainToDecibels (most), lo = sum / 10;
+            const float next = juce::jlimit (-36.0f, 23.0f, was + juce::jmin (-15.0f - lo, -0.5f - pk));
+            inc << "    { \"" << ds[(size_t) i].name << "\", " << juce::String (next, 1) << "f },\n";
+            double len = 0; for (int s = (int) t.l.size() - 1; s > 0 && len <= 0; --s) if (std::abs (t.l[(size_t) s]) > t.peak * 0.01f) len = s / 48000.0;
+            std::cout << juce::String (ds[(size_t) i].name).paddedRight (' ', 24) << g.paddedRight (' ', 18) << " loud " << juce::String (lo, 1) << " peak " << juce::String (pk, 1) << " trim " << juce::String (next, 1) << " length " << juce::String (len, 2) << " s  centre " << juce::roundToInt (centre (t, 0.02, 0.1)) << " Hz  cpu " << juce::String (t.cpu, 1) << "%" << std::endl;
+        }
+        inc << "};\n// the kits' volumes\nstatic const DrumTrim kitTrims[] = {\n";
+        for (auto& m : kit::modelledKits()) { K k; k.prepareToPlay (48000, 256); k.loadFactoryKit (m.name); const float l = k.loudness(); inc << "    { \"" << m.name << "\", " << juce::String (juce::jlimit (-24.0f, 6.0f, -18.0f - l), 1) << "f },\n"; std::cout << juce::String (m.name).paddedRight (' ', 28) << juce::String (l, 1) << std::endl; }
+        juce::File (KITSMITH_SOURCE_DIR).getChildFile ("Source/DrumTrims.inc").replaceWithText (inc + "};\n"); return 0;
+    }
+    if (args.contains ("--render"))
+    {
+        const auto dir = juce::File::getCurrentWorkingDirectory().getChildFile (args[args.indexOf ("--render") + 1]); dir.createDirectory();
+        for (auto& m : kit::modelledKits()) { if (args.size() > 2 && ! args.contains (m.name)) continue; K k; k.prepareToPlay (48000, 256); k.loadFactoryKit (m.name); wav (play (k, groove(), 6.0), dir.getChildFile (juce::String (m.name) + ".wav")); }
+        return 0;
+    }
+    {
+        juce::StringArray pr, off, hang, same, silent; std::map<juce::String, std::vector<double>> cen;
+        for (int i = 0; i < (int) ds.size(); ++i)
+        {
+            const juce::String n (ds[(size_t) i].name), g (ds[(size_t) i].group); for (auto* l : ds[(size_t) i].layers) { juce::StringArray p; kit::Live v (l, &p); if (! p.isEmpty()) pr.add (n + ": " + p.joinIntoString (", ")); }
+            K k; k.prepareToPlay (48000, 256); alone (k, i, 0);
+            const auto t = play (k, { { 0.02, 36, 0.9f }, { 4.02, 36, 0.9f }, { 8.02, 36, 0.9f } }, 26.0);
+            if (t.loud < -30) silent.add (n + " " + juce::String (t.loud, 0)); else if (std::abs (t.loud + 15) > 4.5f && t.peak < 0.6f) off.add (n + " " + juce::String (t.loud, 0));
+            if (! t.finite || t.peak > 1.5f) off.add (n + " peak " + juce::String (t.peak, 2)); if (t.tail > -60) hang.add (n + " " + juce::String (t.tail, 0));
+            if (unlike (t, 0.02, 4.02, 0.25) < 0.0005) same.add (n); cen[g].push_back (centre (t, 0.02, 0.1));
+        }
+        check (pr.isEmpty(), juce::String ((int) ds.size()) + " modelled drums read as written " + pr.joinIntoString ("; "));
+        check (silent.isEmpty() && off.isEmpty(), "they sit level with each other " + silent.joinIntoString (", ") + " " + off.joinIntoString (", ")); check (hang.isEmpty(), "each dies away " + hang.joinIntoString (", "));
+        check (same.isEmpty(), "no two hits are the same " + same.joinIntoString (", "));
+        auto med = [&] (const char* g) { auto v = cen[g]; std::sort (v.begin(), v.end()); return v[v.size() / 2]; };
+        std::cout << "      brightness: kicks " << (int) med ("Kicks") << ", skins " << (int) med ("Skins") << ", snares " << (int) med ("Snares") << ", hats " << (int) med ("Hats") << std::endl;
+        check (med ("Kicks") < med ("Snares") && med ("Skins") < med ("Snares") && med ("Snares") < med ("Hats"), "kicks are lower than snares, snares than hats");
+    }
+    {
+        juce::StringArray wrong; double worst = 0; juce::String who; int n = 0, live = 0; juce::StringArray ls;
+        for (auto& m : kit::modelledKits())
+        {
+            K k; k.prepareToPlay (48000, 256); k.loadFactoryKit (m.name); if (k.kitName != m.name) wrong.add (m.name);
+            for (int i = 0; i < K::numPads; ++i) { if (k.getLayers (i).empty()) wrong.add (juce::String (m.name) + " pad " + juce::String (i + 1)); for (auto& l : k.getLayers (i)) { ++n; live += l.live != nullptr; } }
+            const auto t = play (k, groove(), 5.0); if (! t.finite || t.peak > 1.5f || t.loud < -24) wrong.add (juce::String (m.name) + " peak " + juce::String (t.peak, 2) + " loud " + juce::String (t.loud, 0)); if (t.cpu > worst) { worst = t.cpu; who = m.name; } ls.add (juce::String (juce::roundToInt (t.loud)));
+        }
+        std::cout << "      heaviest: " << who << ", " << juce::String (worst, 1) << "% of one core through a busy groove; loud " << ls.joinIntoString (" ") << std::endl;
+        check (wrong.isEmpty() && live == n, juce::String ((int) kit::modelledKits().size()) + " modelled kits load and play, nothing in them recorded " + wrong.joinIntoString (", ")); check (worst < 60, "and none is too heavy");
+    }
+    {
+        // Human is how far a hit strays; harder is louder
+        K k; k.prepareToPlay (48000, 256); alone (k, kit::findDrum ("Fist"), 0); *k.human = 0; for (int q = 0; q < 3; ++q) k.setFxType (0, q, kit::Fx::Off);
+        for (int l = 0; l < (int) k.getLayers (0).size(); ++l) k.liveLayer (0, l)->block.set (rig::LayerBlock::pDrift, 0);
+        const auto a = play (k, { { 0.02, 36, 0.9f }, { 3.02, 36, 0.9f } }, 5.0); *k.human = 80; const auto b = play (k, { { 0.02, 36, 0.9f }, { 3.02, 36, 0.9f } }, 5.0);
+        std::cout << "      two hits apart by " << unlike (a, 0.02, 3.02, 0.3) << " with Human off, " << unlike (b, 0.02, 3.02, 0.3) << " at 80" << std::endl; check (unlike (b, 0.02, 3.02, 0.3) > 1.4 * unlike (a, 0.02, 3.02, 0.3), "Human is how unlike each other the hits are");
+        const auto soft = play (k, { { 0.02, 36, 0.2f } }, 2.0), hard = play (k, { { 0.02, 36, 1.0f } }, 2.0); check (hard.loud > soft.loud + 6, "harder is louder (" + juce::String (hard.loud - soft.loud, 0) + " dB)");
+    }
+    {
+        // the open hat stops when it is shut
+        K k; k.prepareToPlay (48000, 256); k.loadFactoryKit ("Room Tone Zero"); k.loadMasterChain ("Clean");
+        const auto open = play (k, { { 0.02, 46, 0.9f } }, 1.0), shut = play (k, { { 0.02, 46, 0.9f }, { 0.2, 42, 0.05f } }, 1.0); auto e = [] (const Take& t) { double s = 0; for (int i = 14400; i < 24000; ++i) s += t.l[(size_t) i] * t.l[(size_t) i]; return s; };
+        check (e (shut) < 0.2 * e (open), "a shut hat chokes the open one"); const auto two = k.describePad (6);
+        juce::MemoryBlock m; k.getStateInformation (m); K q; q.prepareToPlay (48000, 256); q.setStateInformation (m.getData(), (int) m.getSize()); bool same = q.kitName == k.kitName && q.describePad (6) == two;
+        for (int i = 0; i < 16; ++i) { const auto x = k.getLayers (i), y = q.getLayers (i); same = same && x.size() == y.size(); for (size_t j = 0; same && j < x.size(); ++j) same = x[j].current() == y[j].current() && std::abs (x[j].gainDb - y[j].gainDb) < 0.01f; } check (same, "a project comes back as it was");
+    }
+    {
+        juce::StringArray wrong; const auto& lib = kit::kitLibrary(); juce::Random rng (4); int tried = 0;
+        for (int i = 0; i < (int) lib.size(); i += 5) if (lib[(size_t) i].style != "Modelled") { K k; k.prepareToPlay (48000, 256); if (! k.loadLibraryKit (i) || k.kitName != lib[(size_t) i].name) wrong.add (lib[(size_t) i].name); const auto t = play (k, groove(), 2.0); ++tried; if (! t.finite || t.loud < -30) wrong.add (lib[(size_t) i].name + " " + juce::String (t.loud, 0)); }
+        check (wrong.isEmpty(), "the recorded, hybrid and synthesised kits still load and play (" + juce::String (tried) + " of them) " + wrong.joinIntoString (", "));
+    }
+    {
+        // the dice
+        K k; k.prepareToPlay (48000, 256); auto text = [&] { juce::StringArray s; for (int i = 0; i < 16; ++i) for (auto& l : k.getLayers (i)) s.add (l.current()); return s; };
+        auto kinds = [&] { juce::StringArray s; for (int i = 0; i < 16; ++i) for (auto& l : k.getLayers (i)) s.add (l.name() + (l.live != nullptr && l.live->block.isModel() ? "m" + juce::String (l.live->block.getChoice (rig::LayerBlock::pKind)) : juce::String())); return s; };
+        int broken = 0, quiet = 0, waves = 0; double ms = 0, slow = 0; juce::StringArray louds;
+        for (int j = 0; j < 14; ++j)
+        {
+            k.loadFactoryKit (kit::modelledKits()[(size_t) (j % kit::modelledKits().size())].name); const auto was = kinds(); const auto w = text(); const float a = j < 4 ? 0.1f + 0.05f * (float) j : 0.45f + 0.06f * (float) (j - 4);
+            const double t0 = juce::Time::getMillisecondCounterHiRes(); k.rollKit (a); ms = juce::Time::getMillisecondCounterHiRes() - t0; slow = juce::jmax (slow, ms);
+            if (j < 4) { const auto now = kinds(); if (now.size() != was.size() || text() == w) ++waves; int diff = 0; for (int i = 0; i < juce::jmin (now.size(), was.size()); ++i) if (now[i].endsWithChar ('m') != was[i].endsWithChar ('m') || (now[i].containsChar ('m') && now[i].getLastCharacter() != was[i].getLastCharacter())) ++diff; if (diff > 0) ++waves; }
+            const auto t = play (k, groove(), 3.0); if (! t.finite || t.peak > 2.0f) ++broken; if (t.loud < -28) ++quiet; louds.add (juce::String (juce::roundToInt (t.loud)));
+        }
+        std::cout << "      rolls: loud " << louds.joinIntoString (" ") << ", slowest " << juce::roundToInt (slow) << " ms" << std::endl; check (broken == 0 && quiet == 0 && waves == 0, "the kit dice, from a nudge to anything: none breaks, and a nudge leaves every part itself (" + juce::String (broken) + ", " + juce::String (quiet) + ", " + juce::String (waves) + ")");
+        k.loadFactoryKit ("Doom Mass"); k.setLocked (0, true); k.setSectionLocked (1, K::SecLayers, true); k.setLayerFlags (2, 0, true, false, false); k.setSectionLocked (0, K::SecMaster, true); const auto p0 = k.describePad (0) + k.getLayers (0)[0].current(), p1 = k.getLayers (1)[0].current(), p2 = k.getLayers (2)[0].current(), m0 = k.masterFx (0).toString();
+        bool kept = true; for (int j = 0; j < 4; ++j) { k.rollKit (j == 0 ? 0.2f : 0.9f); kept = kept && k.describePad (0) + k.getLayers (0)[0].current() == p0 && k.getLayers (1)[0].current() == p1 && k.getLayers (2)[0].current() == p2 && k.masterFx (0).toString() == m0; } check (kept, "what is locked stays");
+        K u; u.prepareToPlay (48000, 256); auto snap = [&] { juce::MemoryBlock b; u.getStateInformation (b); return b.toBase64Encoding(); }; const auto s0 = snap(); u.rollPad (3, 0.9f); const auto s1 = snap(); u.rollFx (0, -1, 0.9f); u.undo(); const bool one = snap() == s1; u.undo(); const bool none = snap() == s0; u.redo(); check (one && none && snap() == s1 && s0 != s1, "undo and redo");
+        // following the browser
+        K f; f.prepareToPlay (48000, 256); f.browserFilter.category = "Ritual & Tribal"; f.browserFilter.tags = { "Organic" }; int donors = 0, all = 0; const auto pool = f.dicePool(); bool right = ! pool.empty(); for (int i : pool) right = right && kit::kitLibrary()[(size_t) i].category == "Ritual & Tribal"; f.rollKit (0.7f); for (int i = 0; i < 16; ++i) for (auto& l : f.getLayers (i)) { ++all; donors += l.ok(); }
+        f.browserFilter.tags = { "Organic", "Synthetic", "Uplifting" }; const auto near = f.dicePool(); bool still = ! near.empty(); for (int i : near) still = still && kit::kitLibrary()[(size_t) i].category == "Ritual & Tribal"; check (right && still && donors == all, "the dice follow the browser, and go by what comes nearest when nothing has everything (" + juce::String ((int) pool.size()) + ", " + juce::String ((int) near.size()) + ")");
+    }
+    std::cout << good << " passed, " << bad << " failed" << std::endl; return bad == 0 ? 0 : 1;
+}

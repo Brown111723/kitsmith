@@ -44,6 +44,8 @@ DesignedKit kitSnapshot (const juce::String& name);
 /** A new kit bred from the pool (indices into kitLibrary()): a base, each pad from it or another, nudged by
     `nudge` (0..1). The result is named "Base-ish". */
 DesignedKit breedKit (const std::vector<int>& pool, juce::Random&, float nudge = 0.12f);
+/** A pad, nudged. */
+DesignedKit::Pad nudgedPad (DesignedKit::Pad, juce::Random&, float nudge);
 /** One pad bred from the pool. */
 DesignedKit::Pad breedPad (const std::vector<int>& pool, int pad, juce::Random&, float nudge = 0.12f);
 } // namespace ts::kit

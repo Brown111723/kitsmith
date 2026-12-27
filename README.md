@@ -7,24 +7,22 @@ It's built for dark, heavy, rhythmic music: game and film scores, industrial, me
 are inspired by the big hybrid drum libraries (Heavyocity's Damage, Damage 2 and Oblivion): punchy, dirty and
 aggressive.
 
-- **117 kits in 13 categories**: Brutal Hybrid, Trailer Ensemble, Hybrid Trap, Doom & Metal, Industrial, Ritual &
-  Tribal, Cinematic, Hybrid, Metal, Rock, Pop & Punk, Indie, Electronic & Synth. 52 of them are brutal kits:
-  the real kit and big ensemble drums slammed through drive, crush, Punish and clipping, with hybrid layers (subs,
-  cracks, braams, glitches, metal) under and over every hit. 28 of those also use Rigsmith's designed foley and
-  metals (junkyard clangs, chains, steam, pistons, bones, wood).
-- **Any of Rigsmith's sounds on a pad**: `bank:` sources play its designed metals, clangs, impacts, foley, drones
-  and FX, and its recorded instruments.
-- **A browser** (BROWSE): every kit by category and tags (genre, mood, character, intensity, style), a search and
-  favourites. **The dice follow it**: filter to Industrial + Distorted and every roll breeds a new kit from those
-  kits, pad by pad, their effects and master chain with them. Locked pads stay.
-- **Sixteen pads**, each a stack of layers (stacked, round-robin, random or band-split), with velocity layers, an
-  envelope you draw over the waveform, a filter, EQ, drive, choke groups and outputs.
-- **Effects**: three slots on every pad and four on the master. They include Drive (up to 200%, with Destroy and
-  Grind modes), Crush, Punish, Clipper, Transient, Comp, Filter, Resonator, Tape, Delay, Reverb, Chorus and Width.
-  There are also kit-wide Punish and Twist knobs.
-- **Dice everywhere**: the kit, a pad's sound, its settings, its effects, the master chain, one layer. A dice
-  range sets how far they go.
-- **Your own samples**: drop files on a pad, or point the dice at your sample folders.
+- **Modelled drums**: 86 of them, played live. A pad's layer can be one of Synsmith's objects or waves - a war drum, a
+  struck girder, a chain, a wave that drops two octaves in forty milliseconds - and it is really struck, every time. No
+  two hits are alike; **Human** is how unlike. Nothing in them is recorded.
+- **142 kits**: 25 modelled, and 117 made from recorded, hybrid and synthesised drums, in thirteen kinds: Brutal Hybrid,
+  Trailer Ensemble, Hybrid Trap, Doom & Metal, Industrial, Ritual & Tribal, Cinematic, Hybrid, Metal, Rock, Pop & Punk,
+  Indie, Electronic & Synth.
+- **Browse**: kits by kind, tags, search and favourites. **The dice follow it**: choose Industrial and Distorted, and
+  every roll makes a new kit of that sort.
+- **Kit**: sixteen pads to play, the whole kit's knobs, and a mixer with a channel for every pad.
+- **Pad**: up to sixteen layers, each an object, a wave or a sample, all at once, in turn, at random or split into bands.
+  Each modelled layer has its material, size and shape; its envelope; a drop in pitch; several hits close together (claps,
+  flams, crowds); a filter and dirt.
+- **Effects**: three on every pad, four on the kit, from fourteen kinds, and ready-made chains.
+- **Dice and locks** on everything. Where you click a dice is how far it goes: a nudge at its left edge, anything at its
+  right. A new kit comes out as loud as the others. And undo.
+- **Your own samples**: drop them on a pad, as the whole sound or as another layer, or point the dice at your folders.
 
 ## Building
 
