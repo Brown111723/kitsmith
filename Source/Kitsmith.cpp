@@ -543,7 +543,7 @@ KitsmithProcessor::KitsmithProcessor()
     : BuiltInProcessor ([] {
           auto b = BusesProperties().withOutput ("Main", juce::AudioChannelSet::stereo(), true);
           for (auto* n : { "Kick", "Snare", "Hats", "Toms", "Cymbals", "Perc", "Extra" }) b = b.withOutput (n, juce::AudioChannelSet::stereo(), true);
-          return b; }())
+          return b; }()), Member ({ "Everything", "Kick", "Snare", "Hats", "Toms", "Cymbals", "Perc" })
 {
     name = "Kitsmith";
     using F = juce::AudioParameterFloat;
@@ -1079,11 +1079,11 @@ void KitsmithProcessor::fromXml (const juce::XmlElement& x)
     ++version;
 }
 
-void KitsmithProcessor::getStateInformation (juce::MemoryBlock& mb) { copyXmlToBinary (toXml(), mb); }
+void KitsmithProcessor::getStateInformation (juce::MemoryBlock& mb) { auto x = toXml(); x.setAttribute ("kin", uid()); copyXmlToBinary (x, mb); }
 
 void KitsmithProcessor::setStateInformation (const void* data, int size)
 {
-    if (auto x = getXmlFromBinary (data, size)) fromXml (*x);
+    if (auto x = getXmlFromBinary (data, size)) { setUid (x->getStringAttribute ("kin")); fromXml (*x); }
 }
 
 bool KitsmithProcessor::saveKit (const juce::File& f)
@@ -1474,6 +1474,7 @@ void KitsmithProcessor::prepareToPlay (double sampleRate, int maxBlock)
 {
     sr = sampleRate;
     padBuf.setSize (2, juce::jmax (32, maxBlock));
+    partBuf.setSize (7, juce::jmax (32, maxBlock));
     {
         const juce::SpinLock::ScopedLockType sl (stateLock);
         for (auto& p : padUnits) for (auto& u : p) u.prepare (sr);
@@ -1608,6 +1609,12 @@ void KitsmithProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const float master = juce::Decibels::decibelsToGain (volume->get()) * 0.8f;
     const int outPairs = buffer.getNumChannels() / 2;
 
+    // what other tracks are listening to, drum by drum
+    static const int partOf[numPads] { 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 5, 5, 6 };
+    bool wanted[7] {}; bool anyWanted = false;
+    for (int k = 1; k < 7; ++k) { wanted[k] = heard (k); anyWanted = anyWanted || wanted[k]; }
+    if (anyWanted) { if (partBuf.getNumSamples() < n) partBuf.setSize (7, n, false, false, true); for (int k = 1; k < 7; ++k) if (wanted[k]) partBuf.clear (k, 0, n); }
+
     auto render = [&] (int from, int to)
     {
         const int len = to - from;
@@ -1727,6 +1734,7 @@ void KitsmithProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             buffer.addFrom (pair * 2, from, L, len, gl);
             if (buffer.getNumChannels() > pair * 2 + 1) buffer.addFrom (pair * 2 + 1, from, R, len, gr);
             else buffer.addFrom (pair * 2, from, R, len, gr);
+            if (wanted[partOf[pi]]) { partBuf.addFrom (partOf[pi], from, L, len, gl * 0.5f); partBuf.addFrom (partOf[pi], from, R, len, gr * 0.5f); }
             padPeak[(size_t) pi] = juce::jmax (padPeak[(size_t) pi].load(), juce::jmax (padBuf.getMagnitude (0, 0, len) * gl, padBuf.getMagnitude (1, 0, len) * gr));
         }
     };
@@ -1815,6 +1823,15 @@ void KitsmithProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             if (newHit) u.hit();
             u.process (masterFxSet[(size_t) k], L, R, n, bpm);
         }
+    }
+
+    for (int k = 1; k < 7; ++k) if (wanted[k]) publish (k, partBuf.getReadPointer (k), partBuf.getReadPointer (k), n);
+    if (heard (0) && buffer.getNumChannels() >= 2)
+    {
+        if (partBuf.getNumSamples() < n) partBuf.setSize (7, n, false, false, true);
+        partBuf.clear (0, 0, n);
+        for (int c = 0; c < buffer.getNumChannels(); ++c) partBuf.addFrom (0, 0, buffer, c, 0, n, 0.5f);
+        publish (0, partBuf.getReadPointer (0), partBuf.getReadPointer (0), n);
     }
 
     // a sample being auditioned (the browser, the sample chooser): straight out, untouched

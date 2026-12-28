@@ -340,7 +340,7 @@ private:
     std::atomic<bool> previewStart { false };
     double previewPos = -1.0;
     double bpm = 120.0;
-    juce::AudioBuffer<float> padBuf;
+    juce::AudioBuffer<float> padBuf, partBuf;
     std::atomic<int> auditionNote { -1 };
     std::atomic<float> auditionVel { 0.8f };
     juce::Random rng;

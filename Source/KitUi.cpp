@@ -147,7 +147,7 @@ static juce::String matchName (const juce::String& to) { if (to.startsWith ("ope
 juce::String MatchButton::target() const
 {
     const auto to = ed.proc.matchWhat; if (to.startsWith ("open:") && rig::kin::find (to.getTrailingIntValue()) != nullptr) return to; if (to.startsWith ("kept:") && rig::kin::kept().contains (to.substring (5))) return to;
-    juce::String one; int n = 0; for (auto* m : rig::kin::all()) if (m != &ed.proc) { ++n; one = "open:" + juce::String (m->kinId); } return n == 1 ? one : juce::String();
+    juce::String one; int n = 0; for (auto* m : rig::kin::all()) if (m != &ed.proc && ! m->kinPlaysOnly()) { ++n; one = "open:" + juce::String (m->kinId); } return n == 1 ? one : juce::String();
 }
 void MatchButton::paint (juce::Graphics& g)
 {
@@ -164,7 +164,7 @@ void MatchButton::go (const juce::String& to, float a)
 void MatchButton::menu (float a)
 {
     juce::PopupMenu m; juce::Component::SafePointer<MatchButton> s (this); const auto now = target(); m.addSectionHeader ("Make a kit that belongs with"); bool any = false;
-    for (auto* o : rig::kin::all()) if (o != &ed.proc) { any = true; const auto t = "open:" + juce::String (o->kinId); m.addItem (o->kinName(), true, t == now, [s, t, a] { if (s != nullptr) s->go (t, a); }); } if (! any) m.addItem ("(no other Synsmith or Kitsmith is open)", false, false, [] {});
+    for (auto* o : rig::kin::all()) if (o != &ed.proc && ! o->kinPlaysOnly()) { any = true; const auto t = "open:" + juce::String (o->kinId); m.addItem (o->kinName(), true, t == now, [s, t, a] { if (s != nullptr) s->go (t, a); }); } if (! any) m.addItem ("(no other Synsmith, Kitsmith or Rigsmith is open)", false, false, [] {});
     if (const auto k = rig::kin::kept(); ! k.isEmpty()) { m.addSeparator(); for (auto& n : k) m.addItem (n, true, "kept:" + n == now, [s, n, a] { if (s != nullptr) s->go ("kept:" + n, a); }); }
     m.addSeparator(); m.addItem ("Keep this kit, to match later", [s] { if (s != nullptr) { auto& p = s->ed.proc; s->ed.say (rig::kin::keep (p.kinSound(), p.kitName) ? "Kept " + p.kitName : juce::String ("Nothing to keep")); } }); m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (220));
 }

@@ -37,6 +37,7 @@ juce::ValueTree KitsmithProcessor::kinSound()
     auto v = rig::kin::describe (layers);
     const auto m = rig::kin::moments (l, r, rate, 65.406, 24, 128);
     if (! m.empty()) v.setProperty ("cut", L::cutRef ("From " + rig::kin::plainName (kitName), m), nullptr);
+    v.setProperty ("bands", rig::kin::bandsText (rig::kin::bandsOf (l, r, rate)), nullptr);
     return v;
 }
 
@@ -53,6 +54,7 @@ bool KitsmithProcessor::matchTo (const juce::ValueTree& sound, const juce::Strin
     // its materials and dirts
     std::vector<std::unique_ptr<L>> models; std::vector<float> dirts;
     for (auto& t : rig::kin::partsOf (sound, "layer")) { auto b = std::make_unique<L>(); b->fromState (t); if (b->getBase (L::pFDrive) > 1.0f) dirts.push_back (b->getBase (L::pDirt)); if (b->isModel()) models.push_back (std::move (b)); }
+    for (auto& d : juce::StringArray::fromTokens (sound["dirts"].toString(), " ", "")) dirts.push_back (d.getFloatValue());   // (a guitar rig's)
     const float near = 1.0f - 0.5f * amount; int changed = 0;
     for (int i = 0; i < numPads; ++i)
     {
