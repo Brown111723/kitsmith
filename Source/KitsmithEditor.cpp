@@ -82,7 +82,7 @@ KitsmithEditor::KitsmithEditor (K& p) : AudioProcessorEditor (p), proc (p), cont
     helpBtn.lit = wave; helpBtn.on = Tips::on(); helpBtn.setTooltip ("Help like this when the mouse rests on something: on or off"); helpBtn.onClick = [this] { Tips::on() = ! Tips::on(); helpBtn.on = Tips::on(); if (Tips::on()) tipsFile().deleteFile(); else { tipsFile().getParentDirectory().createDirectory(); tipsFile().replaceWithText ("Help is off."); } helpBtn.repaint(); };
     static const char* names[] { "Browse", "Kit", "Pad", "Effects" };
     for (int i = 0; i < numPages; ++i) { auto* t = tabs.add (new Press (names[i])); t->onClick = [this, i] { showPage (i); }; content.addAndMakeVisible (t); }
-    everything.roll = [this] (float a) { proc.rollKit (a); say ("Rolled: " + Dice::wordFor (a)); rebuild(); }; content.addAndMakeVisible (everything);
+    everything.roll = [this] (float a) { proc.rollKit (a); say ("Rolled: " + Dice::wordFor (a)); rebuild(); }; content.addAndMakeVisible (everything); content.addAndMakeVisible (matcher);
     strip = std::make_unique<Strip> (*this); content.addAndMakeVisible (*strip);
     pages[Browse] = makeBrowsePage (*this); pages[Kit] = makeKitPage (*this); pages[Pad] = makePadPage (*this); pages[Effects] = makeFxPage (*this);
     for (auto& pg : pages) content.addChildComponent (*pg);
@@ -101,15 +101,15 @@ void KitsmithEditor::Content::paint (juce::Graphics& g)
     card (g, { 160, 9, 300, 36 }, 8, col::raised);
     const bool fresh = ed.note.isNotEmpty() && juce::Time::getMillisecondCounter() - ed.noteAt < 6000; const auto& f = ed.proc.browserFilter; const bool follow = ed.proc.diceFollowsBrowser && ! f.isEmpty();
     static const char* const styles[] { "Your samples", "Hybrid kits", "Designed kits", "Modelled kits" };
-    label (g, fresh ? "" : "Dice", { 910, 12, 270, 14 }, 10, true, soft, juce::Justification::centredRight);
-    label (g, fresh ? ed.note : follow ? f.describe() : juce::String (styles[juce::jlimit (0, 3, ed.proc.diceStyle)]), fresh ? juce::Rectangle<float> (890, 9, 290, 36) : juce::Rectangle<float> (890, 26, 290, 16), 12, false, follow || fresh ? wave : col::text, juce::Justification::centredRight);
+    label (g, fresh ? "" : "Dice", { 860, 12, 238, 14 }, 10, true, soft, juce::Justification::centredRight);
+    label (g, fresh ? ed.note : follow ? f.describe() : juce::String (styles[juce::jlimit (0, 3, ed.proc.diceStyle)]), fresh ? juce::Rectangle<float> (860, 9, 238, 36) : juce::Rectangle<float> (860, 26, 238, 16), 12, false, follow || fresh ? wave : col::text, juce::Justification::centredRight);
 }
 void KitsmithEditor::resized()
 {
     content.setTransform (juce::AffineTransform::scale ((float) getWidth() / W, (float) getHeight() / H));
     prev.setBounds (162, 11, 32, 32); name.setBounds (196, 11, 228, 32); next.setBounds (426, 11, 32, 32);
     int x = 470; for (auto* t : tabs) { t->setBounds (x, 9, t->wants() + 10, 36); x += t->wants() + 14; }
-    undoBtn.setBounds (x + 16, 11, 52, 32); redoBtn.setBounds (x + 70, 11, 52, 32); helpBtn.setBounds (x + 128, 13, 26, 28); everything.setBounds (1194, 9, 72, 36);
+    undoBtn.setBounds (x + 16, 11, 52, 32); redoBtn.setBounds (x + 70, 11, 52, 32); helpBtn.setBounds (x + 128, 13, 26, 28); everything.setBounds (1194, 9, 72, 36); matcher.setBounds (1106, 9, 84, 36);
     strip->setBounds (0, 54, W, 99); for (auto& pg : pages) pg->setBounds (0, 153, W, H - 153);
 }
 bool KitsmithEditor::keyPressed (const juce::KeyPress& k)

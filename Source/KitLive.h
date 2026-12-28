@@ -24,7 +24,7 @@ public:
     juce::String name() const;
 
     void prepare (double sampleRate);
-    struct Hit { float velocity = 1, tune = 0, length = 1, attack = 0, human = 0, sensitivity = 1; bool held = false; };
+    struct Hit { float velocity = 1, tune = 0, length = 1, attack = 0, human = 0, sensitivity = 1; bool held = false; float release = 0; };   // release: at most this long after letGo (0: its own)
     void strike (const Hit&, juce::Random&) noexcept;
     /** The key is up (a gated pad). */
     void letGo() noexcept { if (holdLeft > 0) holdLeft = 1; }

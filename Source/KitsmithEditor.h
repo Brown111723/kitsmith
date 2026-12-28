@@ -74,6 +74,7 @@ private:
     ui::Press prev { juce::String::fromUTF8 ("\xe2\x80\xb9") }, next { juce::String::fromUTF8 ("\xe2\x80\xba") }, name { "", true }, undoBtn { "Undo" }, redoBtn { "Redo" }, helpBtn { "?" };
     juce::OwnedArray<ui::Press> tabs;
     kitui::Dice everything { "a whole kit" };
+    kitui::MatchButton matcher { *this };
     std::unique_ptr<kitui::Picker> picker;
     struct Tips : juce::TooltipWindow { using juce::TooltipWindow::TooltipWindow; juce::String getTipFor (juce::Component& c) override { return on() ? juce::TooltipWindow::getTipFor (c) : juce::String(); } static bool& on(); } tips { this, 600 };
     std::unique_ptr<juce::Component> previewPanel;   // before the chooser: it outlives the dialog that shows it

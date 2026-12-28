@@ -106,8 +106,8 @@ int main (int argc, char** argv)
         // Human is how far a hit strays; harder is louder
         K k; k.prepareToPlay (48000, 256); alone (k, kit::findDrum ("Fist"), 0); *k.human = 0; for (int q = 0; q < 3; ++q) k.setFxType (0, q, kit::Fx::Off);
         for (int l = 0; l < (int) k.getLayers (0).size(); ++l) k.liveLayer (0, l)->block.set (rig::LayerBlock::pDrift, 0);
-        const auto a = play (k, { { 0.02, 36, 0.9f }, { 3.02, 36, 0.9f } }, 5.0); *k.human = 80; const auto b = play (k, { { 0.02, 36, 0.9f }, { 3.02, 36, 0.9f } }, 5.0);
-        std::cout << "      two hits apart by " << unlike (a, 0.02, 3.02, 0.3) << " with Human off, " << unlike (b, 0.02, 3.02, 0.3) << " at 80" << std::endl; check (unlike (b, 0.02, 3.02, 0.3) > 1.4 * unlike (a, 0.02, 3.02, 0.3), "Human is how unlike each other the hits are");
+        auto apart = [&] (float h) { *k.human = h; std::vector<Note> n; for (int q = 0; q < 9; ++q) n.push_back ({ 0.02 + q * 1.5, 36, 0.9f }); const auto t = play (k, n, 14.0); double d = 0; for (int q = 0; q < 8; ++q) d += unlike (t, 0.02 + q * 1.5, 1.52 + q * 1.5, 0.3) / 8; return d; };
+        const double still = apart (0), loose = apart (80); std::cout << "      two hits apart by " << still << " with Human off, " << loose << " at 80" << std::endl; check (loose > 1.4 * still, "Human is how unlike each other the hits are");
         const auto soft = play (k, { { 0.02, 36, 0.2f } }, 2.0), hard = play (k, { { 0.02, 36, 1.0f } }, 2.0); check (hard.loud > soft.loud + 6, "harder is louder (" + juce::String (hard.loud - soft.loud, 0) + " dB)");
     }
     {
@@ -142,6 +142,15 @@ int main (int argc, char** argv)
         // following the browser
         K f; f.prepareToPlay (48000, 256); f.browserFilter.category = "Ritual & Tribal"; f.browserFilter.tags = { "Organic" }; int donors = 0, all = 0; const auto pool = f.dicePool(); bool right = ! pool.empty(); for (int i : pool) right = right && kit::kitLibrary()[(size_t) i].category == "Ritual & Tribal"; f.rollKit (0.7f); for (int i = 0; i < 16; ++i) for (auto& l : f.getLayers (i)) { ++all; donors += l.ok(); }
         f.browserFilter.tags = { "Organic", "Synthetic", "Uplifting" }; const auto near = f.dicePool(); bool still = ! near.empty(); for (int i : near) still = still && kit::kitLibrary()[(size_t) i].category == "Ritual & Tribal"; check (right && still && donors == all, "the dice follow the browser, and go by what comes nearest when nothing has everything (" + juce::String ((int) pool.size()) + ", " + juce::String ((int) near.size()) + ")");
+    }
+    {
+        // the family: a kit made of another sound, and what a kit tells the others
+        struct Pad : rig::kin::Member { juce::String kinName() const override { return "Dark pad: Drone"; } juce::ValueTree kinSound() override { rig::LayerBlock a, b; rig::shelf::read (a, "object=Bowed girder;tune=-12;env=Slow tide"); rig::shelf::read (b, "wave=Dark/Low Horn Table;env=Slow tide;fdrive=40;dirt=Fuzz"); return rig::kin::describe ({ &a, &b }); } } other;
+        K k; k.prepareToPlay (48000, 256); k.setLocked (0, true); const auto kick = k.getLayers (0)[0].current(); auto* m = rig::kin::find (other.kinId); const juce::Time t0 = juce::Time::getCurrentTime(); const bool made = m != nullptr && k.matchTo (m->kinSound(), m->kinName(), 0.3f); const auto ms = (juce::Time::getCurrentTime() - t0).inMilliseconds();
+        int cuts = 0; for (int i = 0; i < 16; ++i) for (auto& l : k.getLayers (i)) cuts += l.live != nullptr && l.live->block.waveRef().startsWith ("cut:"); const auto t = play (k, groove(), 3.0); const bool named = k.kitName == "Kit from Drone", held = k.getLayers (0)[0].current() == kick; k.undo();
+        check (made && cuts > 3 && t.finite && t.loud > -28 && t.peak < 2 && named && held && k.kitName == "Room Tone Zero", "Match makes a kit out of a pad, in one step to undo (" + juce::String (cuts) + " layers, " + juce::String (ms) + " ms)");
+        k.browserFilter.category = "Trailer Ensemble"; check (k.matchTo (other.kinSound(), other.kinName(), 0.8f) && play (k, groove(), 2.0).loud > -28, "and a kind of kit chosen in the browser"); const auto s = k.kinSound(); juce::String err; rig::LayerBlock b; check (b.loadWave (rig::kin::cut (s, k.kinName()), err) && b.wave()->frames == 24 && ! rig::kin::partsOf (s, "layer").empty(), "a kit can be matched too");
+        K rec; rec.loadFactoryKit ("Wreckage"); check (rig::kin::cut (rec.kinSound(), rec.kinName()).startsWith ("cut:"), "even a recorded one");
     }
     std::cout << good << " passed, " << bad << " failed" << std::endl; return bad == 0 ? 0 : 1;
 }

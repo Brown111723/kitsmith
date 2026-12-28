@@ -22,6 +22,8 @@ aggressive.
 - **Effects**: three on every pad, four on the kit, from fourteen kinds, and ready-made chains.
 - **Dice and locks** on everything. Where you click a dice is how far it goes: a nudge at its left edge, anything at its
   right. A new kit comes out as loud as the others. And undo.
+- **Match** makes a kit that belongs with another sound: any Synsmith or Kitsmith open in the same program. The drums are
+  made of its wave, its materials and its dirt. Left to right on the button is close to distant.
 - **Your own samples**: drop them on a pad, as the whole sound or as another layer, or point the dice at your folders.
 
 ## Building

@@ -70,6 +70,18 @@ private:
     bool plainLook;
 };
 
+/** Match, as on Synsmith: a kit that belongs with another sound. The arrow says which. */
+class MatchButton : public juce::Component, public juce::TooltipClient
+{
+public:
+    explicit MatchButton (KitsmithEditor& e) : ed (e) {}
+    void paint (juce::Graphics&) override; void mouseDown (const juce::MouseEvent&) override; juce::String getTooltip() override;
+    void mouseMove (const juce::MouseEvent&) override { repaint(); } void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    juce::String target() const;
+private:
+    void menu (float amount); void go (const juce::String& to, float amount); KitsmithEditor& ed;
+};
+
 /** A browser over the page: pictures to choose from, by group. */
 class Picker : public juce::Component
 {

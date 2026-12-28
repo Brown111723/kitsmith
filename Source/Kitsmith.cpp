@@ -754,6 +754,7 @@ void KitsmithProcessor::setLayer (int pad, int layer, const kit::Layer& s)
 //==============================================================================
 void KitsmithProcessor::checkpoint()
 {
+    if (holdUndo) return;
     const auto now = toXml().toString (juce::XmlElement::TextFormat().singleLine());
     if (! undoStack.empty() && undoStack.back() == now) return;
     undoStack.push_back (now); if (undoStack.size() > 40) undoStack.erase (undoStack.begin());
@@ -1545,7 +1546,7 @@ void KitsmithProcessor::trigger (int pad, float velocity, int note)
             auto& sp = dsp[(size_t) pad].split[(size_t) juce::jmin (li, 15)];
             sp = {};
             if (d.mode == Bands && d.layers.size() > 1) { sp.band = d.layers.size() == 2 ? (li == 0 ? 1 : 3) : juce::jmin (3, li + 1); sp.gLo = gLo; sp.gHi = d.layers.size() == 2 ? gLo : gHi; }
-            l.live->strike ({ juce::jlimit (0.0f, 1.0f, velocity), padTune + l.tune, juce::jlimit (0.02f, 3.0f, p.value (pDecay) * 0.01f * decay->get()), attackMs, hum, sens / 0.8f, gate }, rng);
+            l.live->strike ({ juce::jlimit (0.0f, 1.0f, velocity), padTune + l.tune, juce::jlimit (0.02f, 3.0f, p.value (pDecay) * 0.01f * decay->get()), attackMs, hum, sens / 0.8f, gate, relMs }, rng);
             continue;
         }
         // a free voice, else the oldest

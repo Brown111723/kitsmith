@@ -6,6 +6,7 @@
 #include "KitDesign.h"
 #include "KitBrowser.h"
 #include "KitLive.h"
+#include "Engine/Kin.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
 namespace ts
@@ -87,7 +88,7 @@ juce::String kitCategory (const juce::String& kitName);
     number of samples (your files, or synthesised drums so it plays out of the box), and has its own volume,
     pan, tune, envelope, filter, EQ, drive, choke group and mixer output. Dice for the whole kit, one piece, or
     the settings; locked pads are left alone. */
-class KitsmithProcessor : public BuiltInProcessor
+class KitsmithProcessor : public BuiltInProcessor, public rig::kin::Member
 {
 public:
     static constexpr int numPads = 16, numOuts = 8, maxVoices = 64;
@@ -231,6 +232,15 @@ public:
     juce::AudioParameterFloat* twist = nullptr;    // %: movement (hits dive and sweep through a filter)
     juce::AudioParameterFloat* human = nullptr;    // %: how unlike each other the hits are
 
+    //--- the family: others can match it, and it can match them (Rigsmith's Engine/Kin.h) ---------------
+    juce::String kinName() const override { return (getTrack().isNotEmpty() ? getTrack() : "Kitsmith " + juce::String (kinId)) + ": " + kitName; }
+    juce::ValueTree kinSound() override;
+    void updateTrackProperties (const TrackProperties& t) override { setTrack (t.name.value_or (juce::String())); }
+    /** Makes the kit belong with another sound (a SOUND): the browser's kind of kit, or this one's shape, made of the other's
+        wave, materials and dirts. amount: 0 close, 1 a distant cousin. One step to undo; false if nothing could change. */
+    bool matchTo (const juce::ValueTree& sound, const juce::String& name, float amount);
+    juce::String matchWhat;     // "open:<id>" or "kept:<name>"
+
     //--- undo ---------------------------------------------------------------------------------------
     /** Remembers the kit as it is, before something changes it (message thread). */
     void checkpoint();
@@ -334,6 +344,8 @@ private:
     std::atomic<int> auditionNote { -1 };
     std::atomic<float> auditionVel { 0.8f };
     juce::Random rng;
+    static kit::Layer same (const kit::Layer&, const juce::String& source);     // its settings, another sound
+    bool holdUndo = false;
     std::vector<juce::String> undoStack, redoStack;
     double sr = 48000;
     int nextVoice = 0;

@@ -62,6 +62,8 @@ void Live::strike (const Hit& h, juce::Random& rng) noexcept
     lean (L::pADec, block.getBase (L::pADec) * h.length);
     lean (L::pRing, block.getBase (L::pRing) * juce::jmin (h.length, 2.0f));
     lean (L::pAAtk, block.getBase (L::pAAtk) + h.attack);
+    // (a gated pad stops with the key, however long it would ring by itself)
+    lean (L::pARel, h.held && h.release > 0.0f ? juce::jmin (h.release, block.getBase (L::pARel)) : block.getBase (L::pARel));
     // held as long as it takes to be itself; then the release
     const float body = block.getBase (L::pAAtk) + h.attack + block.getBase (L::pADec) * h.length;
     holdLeft = h.held ? std::numeric_limits<int>::max() : juce::jmax (1, (int) ((block.getBase (L::pASus) > 0.5f ? body : body * 4.0f + 200.0f) * 0.001 * sr));

@@ -143,6 +143,37 @@ juce::String Dice::getTooltip()
 }
 
 //==============================================================================
+static juce::String matchName (const juce::String& to) { if (to.startsWith ("open:")) { if (auto* m = rig::kin::find (to.getTrailingIntValue())) return m->kinName(); return {}; } return to.fromFirstOccurrenceOf (":", false, false); }
+juce::String MatchButton::target() const
+{
+    const auto to = ed.proc.matchWhat; if (to.startsWith ("open:") && rig::kin::find (to.getTrailingIntValue()) != nullptr) return to; if (to.startsWith ("kept:") && rig::kin::kept().contains (to.substring (5))) return to;
+    juce::String one; int n = 0; for (auto* m : rig::kin::all()) if (m != &ed.proc) { ++n; one = "open:" + juce::String (m->kinId); } return n == 1 ? one : juce::String();
+}
+void MatchButton::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat(), main = r.withTrimmedRight (22), end = r.withLeft (r.getRight() - 22); const auto m = getMouseXYRelative().toFloat(); card (g, r, 7, chip); juce::Graphics::ScopedSaveState ss (g); juce::Path p; p.addRoundedRectangle (r, 7); g.reduceClipRegion (p);
+    if (isMouseOver() && end.contains (m)) { g.setColour (chipOn); g.fillRect (end); } if (isMouseOver() && main.contains (m)) { g.setColour (chipOn); g.fillRect (main); if (target().isNotEmpty()) { g.setColour (wave.interpolatedWith (col::warn, Dice::amountAt (main, m.x)).withAlpha (0.55f)); g.fillRect (main.withWidth (m.x)); } }
+    label (g, "Match", main.withTrimmedLeft (3), 12, true, col::text, juce::Justification::centred); const auto c = end.getCentre(); juce::Path q; q.startNewSubPath (c.x - 5, c.y - 2); q.lineTo (c.x - 1, c.y + 2.5f); q.lineTo (c.x + 3, c.y - 2); g.setColour (soft); g.strokePath (q, juce::PathStrokeType (1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+void MatchButton::mouseDown (const juce::MouseEvent& e) { const float w = (float) getWidth() - 22, a = Dice::amountAt ({ 0, 0, w, 10 }, e.position.x); if (e.position.x > w || e.mods.isPopupMenu()) { menu (0.35f); return; } if (const auto t = target(); t.isNotEmpty()) go (t, a); else menu (a); }
+void MatchButton::go (const juce::String& to, float a)
+{
+    ed.proc.matchWhat = to; juce::ValueTree s; if (to.startsWith ("open:")) { if (auto* m = rig::kin::find (to.getTrailingIntValue())) s = m->kinSound(); } else s = rig::kin::ofKept (to.substring (5)); const auto n = matchName (to);
+    juce::MessageManager::callAsync ([e = juce::Component::SafePointer<KitsmithEditor> (&ed), s, n, a] { if (e == nullptr) return; e->say (e->proc.matchTo (s, n, a) ? "Made from " + rig::kin::plainName (n) : juce::String ("Nothing here can take it: Match works on modelled layers that aren't locked")); e->rebuild(); });
+}
+void MatchButton::menu (float a)
+{
+    juce::PopupMenu m; juce::Component::SafePointer<MatchButton> s (this); const auto now = target(); m.addSectionHeader ("Make a kit that belongs with"); bool any = false;
+    for (auto* o : rig::kin::all()) if (o != &ed.proc) { any = true; const auto t = "open:" + juce::String (o->kinId); m.addItem (o->kinName(), true, t == now, [s, t, a] { if (s != nullptr) s->go (t, a); }); } if (! any) m.addItem ("(no other Synsmith or Kitsmith is open)", false, false, [] {});
+    if (const auto k = rig::kin::kept(); ! k.isEmpty()) { m.addSeparator(); for (auto& n : k) m.addItem (n, true, "kept:" + n == now, [s, n, a] { if (s != nullptr) s->go ("kept:" + n, a); }); }
+    m.addSeparator(); m.addItem ("Keep this kit, to match later", [s] { if (s != nullptr) { auto& p = s->ed.proc; s->ed.say (rig::kin::keep (p.kinSound(), p.kitName) ? "Kept " + p.kitName : juce::String ("Nothing to keep")); } }); m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (220));
+}
+juce::String MatchButton::getTooltip()
+{
+    if (getMouseXYRelative().x > getWidth() - 22) return "What to match"; const auto t = target(); return "Make a kit that belongs with " + (t.isEmpty() ? juce::String ("another sound") : matchName (t)) + ". " + (ed.proc.browserFilter.isEmpty() ? "It keeps this kit's shape: choose a kind in Browse first for something new." : "Its kind is what you chose in Browse. Left for close to it, right for a distant cousin.");
+}
+
+//==============================================================================
 Picker::Picker (juce::String t, juce::String h, std::vector<Item> i, std::function<void()> c) : title (std::move (t)), hint (std::move (h)), items (std::move (i)), onClose (std::move (c))
 {
     juce::StringArray g; for (auto& x : items) g.addIfNotAlreadyThere (x.group);

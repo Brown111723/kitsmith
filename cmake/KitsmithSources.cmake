@@ -7,6 +7,7 @@ set(KITSMITH_CORE_SOURCES
     ${KITSMITH_DIR}/Source/KitLive.cpp
     ${KITSMITH_DIR}/Source/KitDrums.cpp
     ${KITSMITH_DIR}/Source/KitDice.cpp
+    ${KITSMITH_DIR}/Source/KitMatch.cpp
     ${KITSMITH_DIR}/Source/KitDesign.cpp
     ${KITSMITH_DIR}/Source/KitAcoustic.cpp
     ${KITSMITH_DIR}/Source/KitBrowser.cpp
