@@ -24,6 +24,22 @@ static Slice listen (const Sample& s, int from, int to, bool alone)
     return c;
 }
 
+/** Low drums with no click to them are easily missed under a hiss: where the bottom of a loop jumps, there is one. */
+static void addLowHits (const juce::AudioBuffer<float>& a, double rate, std::vector<int>& slices)
+{
+    const int n = a.getNumSamples(), hop = (int) (0.005 * rate); const float k = 1.0f - std::exp (-6.2832f * 130.0f / (float) rate); float z1 = 0, z2 = 0; std::vector<float> e; const float* l = a.getReadPointer (0); const float* r = a.getReadPointer (1);
+    for (int at = 0; at + hop <= n; at += hop) { float p = 0; for (int i = 0; i < hop; ++i) { z1 += k * (0.5f * (l[at + i] + r[at + i]) - z1); z2 += k * (z1 - z2); p += z2 * z2; } e.push_back (10.0f * std::log10 (p / (float) hop + 1.0e-9f)); }
+    float top = -90; for (float v : e) top = juce::jmax (top, v);
+    for (int i = 10; i + 6 < (int) e.size(); ++i)
+    {
+        // (over a wave or two of it, not within one)
+        float before = -90, after = 200; for (int q = i - 9; q < i - 1; ++q) before = juce::jmax (before, e[(size_t) q]); float peak = -90; for (int q = i + 1; q < i + 6; ++q) peak = juce::jmax (peak, e[(size_t) q]); after = peak;
+        if (after < top - 14 || after < before + 9 || e[(size_t) i] < before + 2) continue;
+        const int at = juce::jmax (0, (i - 1) * hop); bool near = false; for (int s : slices) near = near || std::abs (s - at) < (int) (0.045 * rate); if (! near) slices.push_back (at); i += 12;
+    }
+    std::sort (slices.begin(), slices.end());
+}
+
 std::shared_ptr<const Pieces> piecesOf (const juce::String& path)
 {
     static std::map<juce::String, std::shared_ptr<const Pieces>> kept; static juce::CriticalSection lock;
@@ -32,7 +48,7 @@ std::shared_ptr<const Pieces> piecesOf (const juce::String& path)
     auto p = std::make_shared<Pieces>(); const int n = s->audio.getNumSamples(); p->rate = s->rate;
     juce::AudioBuffer<float> two (2, n); for (int c = 0; c < 2; ++c) two.copyFrom (c, 0, s->audio, juce::jmin (c, s->audio.getNumChannels() - 1), 0, n);
     p->facts = rig::Recording::listen (two, s->rate, juce::File (path).getFileNameWithoutExtension());
-    using F = rig::RecordingFacts; const auto& f = p->facts; const bool whole = f.kind == F::Hit || f.slices.size() < 3 || (f.bpm <= 0 && f.kind != F::Loop);
+    using F = rig::RecordingFacts; auto& f = p->facts; if (f.bpm > 0) addLowHits (two, s->rate, f.slices); const bool whole = f.kind == F::Hit || f.slices.size() < 3 || (f.bpm <= 0 && f.kind != F::Loop);
     if (whole) p->slices.push_back (listen (*s, 0, n, true));
     else
     {
