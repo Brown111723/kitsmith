@@ -1,4 +1,5 @@
 #include "KitsmithEditor.h"
+#include "KitSamples.h"
 
 namespace ts::kitui
 {
@@ -18,21 +19,23 @@ public:
         search.onTextChange = [this] { ed.proc.browserFilter.search = search.getText().trim(); refill(); }; search.onEscapeKey = [this] { search.clear(); }; addAndMakeVisible (search);
         follow.setTooltip ("On: every dice takes its parts from the kits shown here, and the big one makes a new kit of this kind"); follow.onClick = [this] { ed.proc.diceFollowsBrowser = ! ed.proc.diceFollowsBrowser; refill(); }; addAndMakeVisible (follow);
         clear.onClick = [this] { ed.proc.browserFilter = {}; search.setText ({}, false); refill(); }; addAndMakeVisible (clear);
-        star.onClick = [this] { if (kit::findKitInfo (ed.proc.kitName) >= 0) kit::toggleKitFavourite (ed.proc.kitName); refill(); }; addAndMakeVisible (star);
+        star.onClick = [this] { if (kit::findKitInfo (ed.proc.kitName) >= 0) { kit::toggleKitFavourite (ed.proc.kitName); if (kit::kitFavourites().contains (ed.proc.kitName)) rig::judge::Taste::get().add (ed.proc.hear(), rig::judge::Job::Beat, true, ed.proc.kitName); } refill(); }; addAndMakeVisible (star);
         drums.onClick = [this] { ed.pickDrum (ed.selected); }; addAndMakeVisible (drums);
+        view2 = makeSoundsView (e); addChildComponent (*view2); which.get = [this] { return showing(); }; which.set = [this] (int i) { showing() = i; view2->setVisible (i == 1); if (i == 1) { view2->build(); view2->toFront (false); } which.toFront (false); repaint(); }; which.even = true; addAndMakeVisible (which); view2->setVisible (showing() == 1);
         view.setViewedComponent (&cards, false); view.setScrollBarsShown (true, false); view.setScrollBarThickness (8); addAndMakeVisible (view); refill();
     }
-    void build() override { refill(); }
+    static int& showing() { static int v = 0; return v; }
+    void build() override { refill(); if (view2->isVisible()) { view2->build(); view2->toFront (false); which.toFront (false); } }
+    void tick() override { if (view2->isVisible()) view2->tick(); }
     void refill()
     {
         auto& f = ed.proc.browserFilter; shown = kit::filterKits (f); const auto& lib = kit::kitLibrary(); kinds.clear(); chips.clear();
         auto kind = [&] (const juce::String& t, int n, bool on, std::function<void()> fn) { auto* p = kinds.add (new Press (t + "   " + juce::String (n))); p->left = true; p->quiet = ! on; p->onClick = [this, fn] { fn(); later(); }; addAndMakeVisible (p); };
-        const bool mod = f.tags.contains ("Modelled"); int nm = 0; for (auto& k : lib) nm += k.style == "Modelled";
-        kind ("All kits", (int) lib.size(), f.category.isEmpty() && ! f.favourites && ! mod, [this] { auto& g = ed.proc.browserFilter; g.category.clear(); g.favourites = false; g.tags.removeString ("Modelled"); });
-        kind ("Modelled", nm, mod, [this] { auto& g = ed.proc.browserFilter; if (g.tags.contains ("Modelled")) g.tags.removeString ("Modelled"); else g.tags.add ("Modelled"); });
+       
+        kind ("All kits", (int) lib.size(), f.category.isEmpty() && ! f.favourites , [this] { auto& g = ed.proc.browserFilter; g.category.clear(); g.favourites = false; });
         kind ("Favourites", kit::kitFavourites().size(), f.favourites, [this] { auto& g = ed.proc.browserFilter; g.favourites = ! g.favourites; g.category.clear(); });
         for (auto& c : kit::libraryCategories()) { int n = 0; for (auto& k : lib) n += k.category == c; kind (c, n, f.category == c, [this, c] { auto& g = ed.proc.browserFilter; g.category = g.category == c ? juce::String() : c; g.favourites = false; }); }
-        for (auto& [group, tags] : kit::kitTagGroups()) for (auto& t : tags) { if (t == "Modelled") continue; auto* p = chips.add (new Press (t)); p->on = f.tags.contains (t); p->onClick = [this, x = t] { auto& g = ed.proc.browserFilter.tags; if (g.contains (x)) g.removeString (x); else g.add (x); later(); }; addAndMakeVisible (p); }
+        for (auto& [group, tags] : kit::kitTagGroups()) for (auto& t : tags) { auto* p = chips.add (new Press (t)); p->on = f.tags.contains (t); p->onClick = [this, x = t] { auto& g = ed.proc.browserFilter.tags; if (g.contains (x)) g.removeString (x); else g.add (x); later(); }; if (t == kit::yourSamples) p->setTooltip (rig::SoundFolder::get().count() > 0 ? "The dice put your own sounds on the pads" : "Choose the folder your sounds are in first (Your sounds, on the left)"); addAndMakeVisible (p); }
         follow.on = ed.proc.diceFollowsBrowser; follow.lit = wave; clear.setVisible (! f.isEmpty()); const bool known = kit::findKitInfo (ed.proc.kitName) >= 0, fav = kit::kitFavourites().contains (ed.proc.kitName); star.setVisible (known); star.text = fav ? "A favourite" : "Make a favourite"; star.on = fav; star.lit = col::warn;
         resized(); repaint(); cards.repaint(); if (auto* p = getParentComponent()) p->repaint();
     }
@@ -59,21 +62,28 @@ public:
     };
     void paint (juce::Graphics& g) override
     {
+        for (auto& [t, y] : groups) label (g, t, { 266, (float) y, 68, 26 }, 12, true, soft);
         card (g, { 14, 12, 236, 702 }); card (g, { 930, 12, 336, 702 }); auto r = juce::Rectangle<float> (930, 12, 336, 702).reduced (20, 20);
         const int i = kit::findKitInfo (ed.proc.kitName); g.setColour (col::bright); g.setFont (Fonts::medium (21)); g.drawFittedText (ed.proc.kitName, r.removeFromTop (30).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
         const auto* k = i >= 0 ? &kit::kitLibrary()[(size_t) i] : nullptr; label (g, k != nullptr ? k->category : "Yours", r.removeFromTop (22), 12, true, KitsmithEditor::accent()); r.removeFromTop (10); juce::TextLayout t;
         if (k != nullptr) { juce::AttributedString s; s.append (k->description, Fonts::ui (14), col::text); s.setLineSpacing (4); t.createLayout (s, r.getWidth()); t.draw (g, r.removeFromTop (t.getHeight() + 4)); r.removeFromTop (12); }
-        for (int p = 0; p < 16; ++p) { auto row = r.removeFromTop (24); g.setColour (ed.padColour (p)); g.fillEllipse (row.getX(), row.getCentreY() - 3.5f, 7, 7); row.removeFromLeft (16); label (g, ed.proc.getPad (p).name, row, 12, true, col::text); if (const auto w = kitPlace (p); w != ed.proc.getPad (p).name) label (g, w, row, 11, false, soft, juce::Justification::centredRight); }
-        r.removeFromTop (10); if (k != nullptr) { juce::AttributedString a; a.append (k->allTags().joinIntoString (", "), Fonts::ui (12), soft); a.setLineSpacing (3); t.createLayout (a, r.getWidth()); t.draw (g, r.removeFromTop (54)); }
+        { auto all = r.removeFromTop (8 * 23); const float w = all.getWidth() / 2; for (int p = 0; p < 16; ++p) { juce::Rectangle<float> row (all.getX() + (float) (p / 8) * w, all.getY() + (float) (p % 8) * 23, w - 6, 23); g.setColour (ed.padColour (p)); g.fillEllipse (row.getX(), row.getCentreY() - 3.5f, 7, 7); label (g, ed.proc.getPad (p).name, row.withTrimmedLeft (15), 12, true, col::text); } }
+        r.removeFromTop (10); if (k != nullptr) label (g, k->tagLine(), r.removeFromTop (20), 12, false, soft); r.removeFromTop (12);
+        // what the dice will do with what is chosen
+        label (g, "What the dice will do", r.removeFromTop (22), 13, true, col::bright); const auto& f = ed.proc.browserFilter; const auto plan = ed.proc.dressPlan();
+        auto say = [&] (const juce::String& word, const juce::String& what) { juce::AttributedString a; if (word.isNotEmpty()) a.append (word + ": ", Fonts::ui (12, true), wave); a.append (what, Fonts::ui (12), soft); a.setLineSpacing (2); t.createLayout (a, r.getWidth()); if (r.getY() + t.getHeight() > 655) return; t.draw (g, r.removeFromTop (t.getHeight() + 5)); };
+        if (! ed.proc.diceFollowsBrowser) say ({}, "Anything at all: they aren't following your choices here."); else if (f.isEmpty()) say ({}, "Anything. Choose a kind or some words and they go by them, the pads' effects too."); else { say ({}, "A new kit made from parts of the ones shown here."); if (f.tags.contains (kit::yourSamples)) say (kit::yourSamples, rig::SoundFolder::get().count() > 0 ? "Hits, and pieces of loops, on the pads they suit." : "None yet: choose your folder on the left."); for (auto& [w, d] : plan) say (w, d); }
     }
     void resized() override
     {
-        int y = 20; for (auto* k : kinds) { k->setBounds (24, y, 216, 33); y += 37; } clear.setBounds (24, 672, 216, 32);
-        search.setBounds (264, 12, 440, 36); follow.setBounds (714, 12, 202, 36); int x = 264; y = 58; for (auto* c : chips) { const int w = c->wants() - 4; if (x + w > 918) { x = 264; y += 31; } c->setBounds (x, y, w, 27); x += w + 4; }
+        which.setBounds (24, 22, 216, 34); view2->setBounds (getLocalBounds());
+        int y = 66; for (auto* k : kinds) { k->setBounds (24, y, 216, 33); y += 37; } clear.setBounds (24, 672, 216, 32);
+        search.setBounds (264, 12, 440, 36); follow.setBounds (714, 12, 202, 36); int x = 336; y = 58; int at = 0; groups.clear();
+        for (auto& [group, tags] : kit::kitTagGroups()) { if (at > 0) y += 31; x = 336; groups.push_back ({ group, y }); for (int k = 0; k < tags.size() && at < chips.size(); ++k, ++at) { auto* c = chips[at]; const int w = c->wants() - 6; if (x + w > 918) { x = 336; y += 29; } c->setBounds (x, y, w, 26); x += w + 4; } }
         view.setBounds (264, y + 38, 652, 714 - y - 38); cards.setSize (640, juce::jmax (view.getHeight(), ((int) shown.size() + 1) / 2 * 70)); star.setBounds (950, 670, 140, 32); drums.setBounds (1098, 670, 150, 32);
     }
 private:
-    juce::TextEditor search; Press follow { "Dice follow this" }, clear { "Clear the filter" }, star, drums { "Modelled drums" }; juce::OwnedArray<Press> kinds, chips; Cards cards; juce::Viewport view; std::vector<int> shown;
+    juce::TextEditor search; Press follow { "Dice follow this" }, clear { "Clear the filter" }, star, drums { "Modelled drums" }; juce::OwnedArray<Press> kinds, chips; Cards cards; juce::Viewport view; std::vector<int> shown; std::vector<std::pair<juce::String, int>> groups; Choose which { { "Kits", "Your sounds" }, wave }; std::unique_ptr<Page> view2;
 };
 
 //==============================================================================

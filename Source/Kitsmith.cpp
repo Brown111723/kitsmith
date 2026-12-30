@@ -1,4 +1,6 @@
 #include "Kitsmith.h"
+#include "KitSamples.h"
+#include "Engine/Backstage.h"
 #include "KitDrums.h"
 #include "Engine/Synth.h"   // Rigsmith's banks (bank: sources)
 #include "KitDesign.h"
@@ -271,7 +273,8 @@ Sample::Ptr loadSample (const juce::String& source)
     static std::map<juce::String, Sample::Ptr> cache;
     static juce::CriticalSection cacheLock;
     const bool isSynth = source.startsWith ("synth:") || source.startsWith ("hybrid:") || source.startsWith ("perc:") || source.startsWith ("designed:") || source.startsWith ("bank:");
-    const auto key = isSynth ? source : source + "|" + juce::String (juce::File (source).getLastModificationTime().toMilliseconds());
+    const bool isCut = source.startsWith ("cut:");
+    const auto key = isSynth ? source : source + "|" + juce::String (juce::File (cutPath (source)).getLastModificationTime().toMilliseconds());
     {
         const juce::ScopedLock sl (cacheLock);
         if (auto it = cache.find (key); it != cache.end()) return it->second;
@@ -315,15 +318,25 @@ Sample::Ptr loadSample (const juce::String& source)
         s->rate = 48000.0;
         s->name = sy.describe();
     }
+    else if (isCut)
+    {
+        // a piece of a recording (KitSamples.h), with its ends smoothed
+        const auto path = cutPath (source); const auto whole = loadSample (path); if (whole == nullptr) return nullptr;
+        const auto span = source.substring (4).upToFirstOccurrenceOf ("|", false, false); const int n = whole->audio.getNumSamples(), from = juce::jlimit (0, juce::jmax (0, n - 2), span.getIntValue()), to = juce::jlimit (from + 2, juce::jmax (from + 2, n), span.fromFirstOccurrenceOf ("-", false, false).getIntValue()), len = juce::jmin (to, n) - from;
+        s->audio.setSize (whole->audio.getNumChannels(), len); s->rate = whole->rate; const int in = juce::jmin (len / 4, (int) (0.0008 * s->rate)), out = juce::jmin (len / 3, (int) (0.006 * s->rate));
+        for (int c = 0; c < s->audio.getNumChannels(); ++c) { s->audio.copyFrom (c, 0, whole->audio, c, from, len); s->audio.applyGainRamp (c, 0, in, 0.0f, 1.0f); s->audio.applyGainRamp (c, len - out, out, 1.0f, 0.0f); }
+        s->name = whole->name + ", " + juce::String (from / s->rate, 1) + " s";
+    }
     else
     {
-        const juce::File f (source);
+        juce::File f (source);
+        if (! f.existsAsFile()) { const auto moved = rig::SoundFolder::get().whereIs (source.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false)); if (moved.isNotEmpty()) f = juce::File (moved); }
         if (! f.existsAsFile()) return nullptr;
         juce::AudioFormatManager afm;
         afm.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> r (afm.createReaderFor (f));
         if (r == nullptr || r->lengthInSamples <= 0) return nullptr;
-        const int n = (int) juce::jmin (r->lengthInSamples, (juce::int64) (r->sampleRate * 30.0));
+        const int n = (int) juce::jmin (r->lengthInSamples, (juce::int64) (r->sampleRate * 60.0));
         s->audio.setSize (juce::jlimit (1, 2, (int) r->numChannels), n);
         r->read (&s->audio, 0, n, 0, true, true);
         s->rate = r->sampleRate;
@@ -592,7 +605,8 @@ KitsmithProcessor::KitsmithProcessor()
     for (auto& b : buses) b.prepare (kit::Live::maxChunk);
     fx = std::make_unique<Fx>();
     masterFxState = std::make_unique<Master>();
-    loadFactoryKit ("Room Tone Zero");
+    patternMidi.ensureSize (8192);
+    unseen = rig::backstage; if (! unseen) loadFactoryKit ("Room Tone Zero");
 }
 
 KitsmithProcessor::~KitsmithProcessor() = default;
@@ -628,7 +642,7 @@ int KitsmithProcessor::findPad (const juce::String& s) const
 void KitsmithProcessor::edited()
 {
     ++version;
-    if (onEdited()) onEdited() (*this);
+    if (! unseen && onEdited()) onEdited() (*this);
 }
 
 std::vector<kit::Layer> KitsmithProcessor::getLayers (int pad) const { return padData[(size_t) pad]->layers; }
@@ -1005,6 +1019,7 @@ juce::XmlElement KitsmithProcessor::toXml() const
     }
     for (int k = 0; k < numMasterFx; ++k) x.setAttribute ("mfx" + juce::String (k), masterFxSet[(size_t) k].toString());
     if (masterLocked) x.setAttribute ("masterlock", true);
+    if (! pattern.isEmpty() || pattern.locked || pattern.withSong) x.setAttribute ("pattern", pattern.text());
     return x;
 }
 
@@ -1076,6 +1091,7 @@ void KitsmithProcessor::fromXml (const juce::XmlElement& x)
         if (fxs.isNotEmpty()) set.fromString (fxs); else { set.set (kit::Fx::Off); set.locked = false; }
         prepareSlot (-1, k);
     }
+    setPattern (kit::Pattern::read (x.getStringAttribute ("pattern", "tempo=" + juce::String (pattern.tempo, 2))));
     ++version;
 }
 
@@ -1211,7 +1227,7 @@ juce::String KitsmithProcessor::diceSection (int pad, int section, float amount)
 
 juce::String KitsmithProcessor::dicePieceRaw (int pad, int seed)
 {
-    juce::Random r (seed >= 0 ? (juce::int64) seed : juce::Random::getSystemRandom().nextInt64());
+    juce::Random r (seed >= 0 ? (juce::int64) seed : dice().nextInt64());
     if (const auto pool = browserPool(); ! pool.empty())
     {
         const auto dp = kit::breedPad (pool, pad, r, diceNudge);
@@ -1299,7 +1315,7 @@ juce::String KitsmithProcessor::diceKit (int seed)
 
 juce::String KitsmithProcessor::diceKitRaw (int seed)
 {
-    juce::Random r (seed >= 0 ? (juce::int64) seed : juce::Random::getSystemRandom().nextInt64());
+    juce::Random r (seed >= 0 ? (juce::int64) seed : dice().nextInt64());
     // following the browser: a kit bred from the kits its filter lets through
     if (const auto pool = browserPool(); ! pool.empty())
     {
@@ -1428,7 +1444,7 @@ juce::String KitsmithProcessor::diceKitRaw (int seed)
 
 void KitsmithProcessor::diceSettings (int pad, float amount, int seed)
 {
-    juce::Random r (seed >= 0 ? (juce::int64) seed : juce::Random::getSystemRandom().nextInt64());
+    juce::Random r (seed >= 0 ? (juce::int64) seed : dice().nextInt64());
     amount = juce::jlimit (0.0f, 1.0f, amount);
     auto bi = [&] { return r.nextFloat() * 2.0f - 1.0f; };
     for (int i = 0; i < numPads; ++i)
@@ -1593,6 +1609,50 @@ void KitsmithProcessor::trigger (int pad, float velocity, int note)
     }
 }
 
+void KitsmithProcessor::setPattern (const kit::Pattern& next)
+{
+    pattern = next; const juce::SpinLock::ScopedLockType sl (stateLock);
+    playing.take (next);
+}
+void KitsmithProcessor::Playing::take (const kit::Pattern& next)
+{
+    beats = next.beats(); step = next.stepBeats(); tempo = next.tempo; withSong = next.withSong; n = 0;
+    for (auto& h : next.hits) if (h.step < next.steps && n < (int) hits.size()) hits[(size_t) n++] = { next.beatOf (h), h.pad, h.vel };
+}
+void KitsmithProcessor::tryOut()
+{
+    auto p = pattern; if (p.isEmpty()) { juce::Random r (kitName.hashCode()); auto words = browserFilter.tags; if (const int i = kit::findKitInfo (kitName); words.isEmpty() && i >= 0) words = kit::kitLibrary()[(size_t) i].allTags(); p = kit::roll (p, r, 0.5f, words); }
+    { const juce::SpinLock::ScopedLockType sl (stateLock); trying.take (p); } tryStart = true;
+}
+void KitsmithProcessor::editPattern (const std::function<void (kit::Pattern&)>& fn) { auto p = pattern; fn (p); setPattern (p); edited(); }
+void KitsmithProcessor::playPattern (bool on) { if (on) patternRestart = true; patternOn = on; }
+
+const juce::MidiBuffer& KitsmithProcessor::patternInto (const juce::MidiBuffer& midi, int n, bool songPlays, double songAt)
+{
+    const double perSample = bpm / 60.0 / sr; const bool here = patternOn.load(), withSong = playing.withSong && songPlays;
+    if (patternRestart.exchange (false)) patternAt = 0.0;
+    if (tryStart.exchange (false) && ! here && ! songPlays) { patternAt = 0.0; tryLeft = juce::jmin (8.0, trying.beats); }
+    if (here || withSong) tryLeft = 0;
+    const bool once = tryLeft > 0; const auto& what = once ? trying : playing;
+    if (! here && ! withSong && ! once) { patternStep = -1.0f; bool any = false; for (int g : letGoIn) any = any || g > 0; if (! any) return midi; }
+    patternMidi.clear();
+    // (with the song it is wherever the song is)
+    const double p0 = withSong ? songAt : patternAt, p1 = p0 + n * perSample, len = what.beats;
+    for (int i = 0; i < numPads; ++i) if (auto& g = letGoIn[(size_t) i]; g > 0) { if (g <= n) { patternMidi.addEvent (juce::MidiMessage::noteOff (10, pads[(size_t) i].note), juce::jlimit (0, n - 1, g - 1)); g = 0; } else g -= n; }
+    if ((here || withSong || once) && len > 0)
+    {
+        for (int i = 0; i < what.n; ++i)
+        {
+            const auto& h = what.hits[(size_t) i]; double t = h.at + std::ceil ((p0 - h.at) / len - 1.0e-9) * len; if (t < p0) t += len;
+            for (; t < p1; t += len) { if (once && t >= juce::jmin (8.0, len) - 1.0e-6) break; const int at = juce::jlimit (0, n - 1, (int) ((t - p0) / perSample)); patternMidi.addEvent (juce::MidiMessage::noteOn (10, pads[(size_t) h.pad].note, h.vel), at); letGoIn[(size_t) h.pad] = at + juce::jmax (n, (int) (what.step * 0.85 / perSample)); }
+        }
+        double w = std::fmod (p0, len); if (w < 0) w += len; patternStep = once ? -1.0f : (float) (w / what.step);
+    }
+    if (once) tryLeft -= n * perSample;
+    if (! withSong) patternAt = std::fmod (p1, juce::jmax (0.01, len));
+    patternMidi.addEvents (midi, 0, n, 0); return patternMidi;
+}
+
 void KitsmithProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     bool anyPadSolo = false;
@@ -1602,9 +1662,15 @@ void KitsmithProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const juce::SpinLock::ScopedTryLockType sl (stateLock);
     if (! sl.isLocked()) return;   // samples are being swapped: one silent block
     if (padBuf.getNumSamples() < n) padBuf.setSize (2, n, false, false, true);
+    bool songPlays = false, songTempo = false; double songAt = 0;
     if (auto* ph = getPlayHead())
         if (const auto pos = ph->getPosition())
-            if (const auto b = pos->getBpm()) bpm = *b;
+        {
+            if (const auto b = pos->getBpm()) { bpm = *b; songTempo = true; }
+            songPlays = pos->getIsPlaying(); if (const auto q = pos->getPpqPosition()) songAt = *q; else songPlays = false;
+        }
+    hasSongTempo = songTempo; if (! songTempo) bpm = tryLeft > 0 ? trying.tempo : playing.tempo;
+    const auto& events = patternInto (midi, n, songPlays, songAt);
     auto& padFx = fx->pads;
     const float master = juce::Decibels::decibelsToGain (volume->get()) * 0.8f;
     const int outPairs = buffer.getNumChannels() / 2;
@@ -1742,7 +1808,7 @@ void KitsmithProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     if (const int a = auditionNote.exchange (-1); a >= 0)
         if (const int pi = padForNote (a); pi >= 0) { trigger (pi, auditionVel.load(), -1); masterFxState->hit = true; }
     int done = 0;
-    for (const auto meta : midi)
+    for (const auto meta : events)
     {
         const auto m = meta.getMessage();
         if (m.isAllSoundOff()) { for (auto& v : voices) v.active = false; for (auto& d : padData) for (auto& l : d->layers) if (l.live != nullptr) l.live->choke(); continue; }
@@ -1896,7 +1962,7 @@ void KitsmithProcessor::setFxKnob (int pad, int slot, int knob, float value)
 
 void KitsmithProcessor::diceFx (int pad, int slot, float amount, int seed)
 {
-    juce::Random r (seed >= 0 ? (juce::int64) seed : juce::Random::getSystemRandom().nextInt64());
+    juce::Random r (seed >= 0 ? (juce::int64) seed : dice().nextInt64());
     using F = kit::Fx;
     // what suits a pad, and what suits the master (weighted by repeats)
     static const std::vector<F::Type> padKinds { F::Drive, F::Drive, F::Crush, F::Filter, F::Filter, F::Comp, F::Transient, F::Transient, F::EQ,

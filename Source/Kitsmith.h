@@ -6,6 +6,8 @@
 #include "KitDesign.h"
 #include "KitBrowser.h"
 #include "KitLive.h"
+#include "KitPattern.h"
+#include "Engine/Judge.h"
 #include "Engine/Kin.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -198,14 +200,20 @@ public:
     juce::String dicePiece (int pad, int seed = -1);
     /** The dice as the window has them. amount: 0 a nudge (everything stays itself, its settings move), from about 0.4 on
         parts are replaced, 1 anything. They follow the browser's filter; each is one step to undo; locks are kept. */
-    void rollKit (float amount);
+    void rollKit (float amount, rig::judge::Traits* heard = nullptr);
+    /** Many rolls of the kit, made and listened to on other threads (Judge.h), and one of them put in place. */
+    std::unique_ptr<rig::judge::Contest> contest (float amount, int howMany = 40, double seconds = 6.0);
+    void put (const rig::judge::Entry&);
+    rig::judge::Traits hear() const;
+    /** Which effects the words chosen in Browse ask for: the word, and that in a sentence. */
+    std::vector<std::pair<juce::String, juce::String>> dressPlan() const;
     void rollPad (int pad, float amount);
     void rollLayer (int pad, int layer, float amount);
     void rollFx (int pad, int slot, float amount);      // pad < 0: the master; slot < 0: all of them
     /** The kits the dice breed from now (none: the old ways, by diceStyle). */
     std::vector<int> dicePool() const;
     /** How loud a few hits of it are together, in dB, with its Volume at 0 (worked out to one side). */
-    float loudness() const;
+    float loudness (rig::judge::Traits* heard = nullptr) const;
     /** Puts a modelled drum (KitDrums.h) on a pad. */
     void putDrum (int pad, int drum);
     /** The pad's (pad < 0: every unlocked pad's) settings. amount 1 = fresh, small = a subtle variation. */
@@ -240,6 +248,28 @@ public:
         wave, materials and dirts. amount: 0 close, 1 a distant cousin. One step to undo; false if nothing could change. */
     bool matchTo (const juce::ValueTree& sound, const juce::String& name, float amount);
     juce::String matchWhat;     // "open:<id>" or "kept:<name>"
+
+    //--- the rhythm -----------------------------------------------------------------------------------
+    const kit::Pattern& getPattern() const { return pattern; }
+    void setPattern (const kit::Pattern&);
+    void editPattern (const std::function<void (kit::Pattern&)>&);
+    /** Round and round in the window (with the song it plays by itself, if it is set to). */
+    void playPattern (bool);
+    bool isPatternPlaying() const { return patternOn.load(); }
+    float patternPlace() const { return patternStep.load(); }      // in steps (-1: not playing)
+    bool hasTempo() const { return hasSongTempo.load(); }          // the song gives one
+    double currentTempo() const { return hasSongTempo.load() ? bpm : (double) pattern.tempo; }
+    void rollPattern (float amount);
+    /** Two bars of it (or of a rhythm that suits the kit, if there is none), so a new kit is heard. Not over something that is playing. */
+    void tryOut();
+    juce::MidiFile patternMidiFile() const;
+    /** The app's hook: puts the rhythm on the track, as a clip. Without one it is dragged out as a file. */
+    static std::function<bool (KitsmithProcessor&)>& onPatternToTrack() { static std::function<bool (KitsmithProcessor&)> f; return f; }
+
+    //--- the user's own sounds ------------------------------------------------------------------------
+    enum LoopPart { Both, OnlySounds, OnlyRhythm };
+    /** Cuts a loop into its drums, puts them on the pads and its rhythm in the pattern. One step to undo. */
+    bool cutLoop (const juce::String& path, LoopPart, juce::String& error);
 
     //--- undo ---------------------------------------------------------------------------------------
     /** Remembers the kit as it is, before something changes it (message thread). */
@@ -344,6 +374,18 @@ private:
     std::atomic<int> auditionNote { -1 };
     std::atomic<float> auditionVel { 0.8f };
     juce::Random rng;
+    bool unseen = false;                            // made backstage, to try things
+    std::unique_ptr<juce::Random> ownDice;          // (its own: the shared one is the message thread's)
+    juce::Random& dice() { return ownDice != nullptr ? *ownDice : juce::Random::getSystemRandom(); }
+    void dress (juce::Random&, int only = -1);      // effects on the pads, by the words chosen
+    void putFx (int pad, kit::Fx::Type, juce::Random&);
+    void takeSamples (juce::Random&, float amount, int only = -1);
+    kit::Pattern pattern;
+    struct Playing { struct Hit { double at = 0; int pad = 0; float vel = 0; }; std::array<Hit, 1000> hits; int n = 0; double beats = 8, step = 0.25, tempo = 120; bool withSong = false; void take (const kit::Pattern&); } playing, trying;     // the audio thread's copies (stateLock)
+    std::atomic<bool> tryStart { false }; double tryLeft = 0;
+    std::atomic<bool> patternOn { false }, patternRestart { false }, hasSongTempo { false }; std::atomic<float> patternStep { -1.0f };
+    double patternAt = 0; std::array<int, numPads> letGoIn {}; juce::MidiBuffer patternMidi;
+    const juce::MidiBuffer& patternInto (const juce::MidiBuffer&, int n, bool songPlays, double songAt);
     static kit::Layer same (const kit::Layer&, const juce::String& source);     // its settings, another sound
     bool holdUndo = false;
     std::vector<juce::String> undoStack, redoStack;

@@ -81,11 +81,11 @@ juce::String Fx::formatKnob (Type t, int knob, float v)
     const juce::String unit (k.unit);
     if (unit == "Hz") return v >= 1000.0f ? juce::String (v / 1000.0f, v >= 10000.0f ? 1 : 2) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
     if (unit == "dB") return (v > 0.05f ? "+" : "") + juce::String (v, 1) + " dB";
-    if (unit == "ms") return juce::String (v, v < 10.0f ? 1 : 0) + " ms";
+    if (unit == "ms") return (v < 10.0f ? juce::String (v, 1) : juce::String (juce::roundToInt (v))) + " ms";
     if (unit == "s") return juce::String (v, 1) + " s";
     if (unit == ":1") return juce::String (v, 1) + ":1";
     if (unit == "%") return juce::String (juce::roundToInt (v)) + "%";
-    return juce::String (v, 0);
+    return juce::String (juce::roundToInt (v));
 }
 
 //==============================================================================

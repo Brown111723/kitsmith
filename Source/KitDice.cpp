@@ -1,6 +1,8 @@
 #include "KitDice.h"
 #include "Kitsmith.h"
 #include "KitDrums.h"
+#include "KitSamples.h"
+#include "Engine/Backstage.h"
 
 namespace ts
 {
@@ -173,19 +175,22 @@ kit::DesignedKit::Pad KitsmithProcessor::breedOne (const std::vector<int>& pool,
     return p;
 }
 
-float KitsmithProcessor::loudness() const
+float KitsmithProcessor::loudness (rig::judge::Traits* heard) const
 {
     // kick, snare, hats, a low tom and a crash, played to one side
     const juce::ScopedNoDenormals quick;
-    KitsmithProcessor k; k.prepareToPlay (48000.0, 512); k.fromXml (toXml()); *k.volume = 0.0f;
+    const juce::ScopedValueSetter<bool> hidden (rig::backstage, true);
+    KitsmithProcessor k; k.prepareToPlay (48000.0, 512); k.fromXml (toXml()); *k.volume = 0.0f; k.pattern.withSong = false;
     juce::AudioBuffer<float> buf (juce::jmax (2, k.getTotalNumOutputChannels()), 512); std::vector<double> e;
-    static const int hits[] { 36, 42, 38, 42, 36, 41, 38, 49 };
+    static const int hits[] { 36, 42, 38, 42, 36, 41, 38, 49 }; std::vector<float> all[2];
     for (int b = 0; b < 200; ++b)
     {
         juce::MidiBuffer m; if (b % 24 == 0 && b / 24 < 8) m.addEvent (juce::MidiMessage::noteOn (10, hits[b / 24], 0.9f), 0);
         k.processBlock (buf, m); double s = 0; for (int pr = 0; pr < buf.getNumChannels(); ++pr) for (int i = 0; i < 512; ++i) s += 0.5 * buf.getSample (pr, i) * buf.getSample (pr, i);
         e.push_back (s / 512);
+        if (heard != nullptr) for (int c = 0; c < 2; ++c) for (int i = 0; i < 512; ++i) { float x = 0; for (int q = c; q < buf.getNumChannels(); q += 2) x += buf.getSample (q, i); all[c].push_back (x); }
     }
+    if (heard != nullptr) *heard = rig::judge::Traits::of (all[0].data(), all[1].data(), (int) all[0].size(), 48000.0);
     // the loudest three tenths of a second
     double best = 0, sum = 0; for (size_t i = 0; i < e.size(); ++i) { sum += e[i]; if (i >= 28) sum -= e[i - 28]; best = juce::jmax (best, sum / 28); }
     return (float) (10.0 * std::log10 (best + 1.0e-12));
@@ -195,13 +200,14 @@ void KitsmithProcessor::rollPad (int pad, float amount)
 {
     if (! juce::isPositiveAndBelow (pad, numPads)) return;
     checkpoint();
-    auto& r = juce::Random::getSystemRandom();
+    auto& r = dice();
     if (amount < 0.42f) { varyPad (pad, r, amount); return; }
     const auto pool = dicePool();
     if (pool.empty()) { diceNudge = 0.03f + 0.17f * amount; dicePiece (pad); return; }
     const auto before = getLayers (pad); const auto keep = keepSections (pad);
     applyDesignedPad (pad, breedOne (pool, pad, r, amount));
     putBack (pad, keep); if (! sectionLock[(size_t) pad][SecLayers]) keepLockedLayers (pad, before);
+    takeSamples (r, amount, pad); dress (r, pad);
     edited();
 }
 
@@ -210,8 +216,14 @@ void KitsmithProcessor::rollLayer (int pad, int layer, float amount)
     checkpoint();
     auto layers = getLayers (pad);
     if (! juce::isPositiveAndBelow (layer, (int) layers.size()) || layers[(size_t) layer].locked) return;
-    auto& r = juce::Random::getSystemRandom(); auto& l = layers[(size_t) layer];
-    if (l.live == nullptr && amount >= 0.42f) { diceLayer (pad, layer); return; }
+    auto& r = dice(); auto& l = layers[(size_t) layer];
+    if (l.live == nullptr && amount >= 0.42f)
+    {
+        // one of the user's own is changed for another of them
+        const auto path = kit::cutPath (l.source); const auto f = path.isEmpty() ? kit::Found() : kit::findFor (pad, r, { l.source });
+        if (f.source.isEmpty()) { diceLayer (pad, layer); return; }
+        l = same (l, f.source); l.gainDb = f.gainDb; juce::ReferenceCountedObjectPtr<PadData> d = new PadData (*padData[(size_t) pad]); d->layers[(size_t) layer] = l; swapPad (pad, d); return;
+    }
     auto src = l.current();
     if (l.live != nullptr && amount >= 0.42f) src = kit::swapLive (src, r, pad, r.nextFloat() < (amount - 0.42f) * 0.9f);
     auto n = kit::makeLayer (kit::nudgeSource (src, r, 0.04f + 0.3f * amount));
@@ -225,7 +237,7 @@ void KitsmithProcessor::rollLayer (int pad, int layer, float amount)
 void KitsmithProcessor::rollFx (int pad, int slot, float amount)
 {
     checkpoint();
-    auto& r = juce::Random::getSystemRandom();
+    auto& r = dice();
     if (amount >= 0.42f) { diceFx (pad, slot, 1.0f); return; }
     bool any = false;
     for (int k = 0; k < (pad < 0 ? numMasterFx : numPadFx); ++k) if (slot < 0 || k == slot) { auto& f = pad < 0 ? masterFx (k) : padFx (pad, k); any = any || f.type.load() != kit::Fx::Off; varyFx (f, r, amount); }
@@ -233,18 +245,18 @@ void KitsmithProcessor::rollFx (int pad, int slot, float amount)
     edited();
 }
 
-void KitsmithProcessor::rollKit (float amount)
+void KitsmithProcessor::rollKit (float amount, rig::judge::Traits* heard)
 {
     checkpoint();
-    auto& r = juce::Random::getSystemRandom();
+    auto& r = dice();
     if (amount < 0.42f)
     {
         for (int i = 0; i < numPads; ++i) if (! locked[(size_t) i]) varyPad (i, r, amount);
         if (! masterLocked) for (auto& f : masterFxSet) varyFx (f, r, amount * 0.7f);
-        edited(); return;
+        edited(); if (heard != nullptr) *heard = hear(); return;
     }
     const auto pool = dicePool();
-    if (pool.empty()) { diceNudge = 0.03f + 0.17f * amount; diceKit(); return; }
+    if (pool.empty()) { diceNudge = 0.03f + 0.17f * amount; diceKit(); dress (r); if (heard != nullptr) *heard = hear(); return; }
     const auto& lib = kit::kitLibrary();
     const auto base = kit::kitSnapshot (lib[(size_t) pool[(size_t) r.nextInt ((int) pool.size())]].name);
     kit::DesignedKit k = base;
@@ -265,8 +277,10 @@ void KitsmithProcessor::rollKit (float amount)
     for (int i = 0; i < numPads; ++i) if (! locked[(size_t) i]) { putBack (i, keep[(size_t) i]); if (! sectionLock[(size_t) i][SecLayers]) keepLockedLayers (i, before[(size_t) i]); }
     for (int s = 0; s < numMasterFx; ++s) if (masterLocked || juce::StringArray::fromTokens (master[s], "|", "")[3] == "1") { masterFxSet[(size_t) s].fromString (master[s]); prepareSlot (-1, s); }
         else varyFx (masterFxSet[(size_t) s], r, amount * 0.4f);
-    if (const float l = loudness(); l > -60.0f) *volume = juce::jlimit (-24.0f, 6.0f, -18.0f - l);
-    kitName = "New " + (browserFilter.isEmpty() || ! diceFollowsBrowser ? juce::String ("kit") : browserFilter.describe().toLowerCase() + " kit");
+    takeSamples (r, amount); dress (r);
+    if (const float l = loudness (heard); l > -60.0f) { *volume = juce::jlimit (-24.0f, 6.0f, -18.0f - l); if (heard != nullptr) heard->v[rig::judge::Traits::Loud] += volume->get(); }
+    auto called = browserFilter; called.tags.removeString (kit::yourSamples); called.search.clear();
+    kitName = "New " + (called.isEmpty() || ! diceFollowsBrowser ? juce::String ("kit") : called.describe().toLowerCase() + " kit");
     edited();
 }
 

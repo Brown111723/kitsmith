@@ -9,7 +9,8 @@ namespace ts
       Browse    kits by kind and by tag (the dice follow it), and the modelled drums, one for a pad;
       Kit       the pads to play, the whole kit's knobs, and a mixer;
       Pad       the selected pad: its layers, what each is made of, and the pad's own shaping;
-      Effects   the pad's three and the kit's four. */
+      Pattern   a rhythm for the kit, step by step: rolled, drawn, or a loop's own;
+      Effects   every pad's side by side, the selected pad's three, and the kit's four. */
 class KitsmithEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget, private juce::Timer
 {
 public:
@@ -40,13 +41,14 @@ public:
     /** A knob has moved (nothing else about the kit has changed). */
     void touched();
     void rebuild();
-    enum PageId { Browse = 0, Kit, Pad, Effects, numPages };
+    enum PageId { Browse = 0, Kit, Pad, Pattern, Effects, numPages };
     void showPage (int);
     /** What the dice did, or anything else worth a line. */
     void say (const juce::String&);
     std::array<float, KitsmithProcessor::numPads> flash {};
 
     void chooseSamples (int pad, bool add);
+    void cutLoop (const juce::String& path, int part);      // KitsmithProcessor::LoopPart
     void padMenu (int pad);
     void addLayerMenu (juce::Component& under);
     void pick (std::unique_ptr<kitui::Picker>, juce::Rectangle<int> area);
@@ -75,6 +77,7 @@ private:
     juce::OwnedArray<ui::Press> tabs;
     kitui::Dice everything { "a whole kit" };
     kitui::MatchButton matcher { *this };
+    ui::BestOf bestOf;
     std::unique_ptr<kitui::Picker> picker;
     struct Tips : juce::TooltipWindow { using juce::TooltipWindow::TooltipWindow; juce::String getTipFor (juce::Component& c) override { return on() ? juce::TooltipWindow::getTipFor (c) : juce::String(); } static bool& on(); } tips { this, 600 };
     std::unique_ptr<juce::Component> previewPanel;   // before the chooser: it outlives the dialog that shows it

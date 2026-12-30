@@ -1,5 +1,6 @@
 #include "KitsmithEditor.h"
 #include "KitDice.h"
+#include "KitSamples.h"
 
 namespace ts
 {
@@ -80,11 +81,13 @@ KitsmithEditor::KitsmithEditor (K& p) : AudioProcessorEditor (p), proc (p), cont
     prev.onClick = [this] { step (-1); }; next.onClick = [this] { step (1); }; prev.setTooltip ("The kit before"); next.setTooltip ("The next kit"); name.setTooltip ("Kits, by kind; yours; save this one"); name.onClick = [this] { kitMenu(); };
     undoBtn.onClick = [this] { if (! proc.undo()) say ("Nothing to undo"); rebuild(); }; redoBtn.onClick = [this] { if (! proc.redo()) say ("Nothing to redo"); rebuild(); }; undoBtn.setTooltip ("Ctrl+Z"); redoBtn.setTooltip ("Ctrl+Y");
     helpBtn.lit = wave; helpBtn.on = Tips::on(); helpBtn.setTooltip ("Help like this when the mouse rests on something: on or off"); helpBtn.onClick = [this] { Tips::on() = ! Tips::on(); helpBtn.on = Tips::on(); if (Tips::on()) tipsFile().deleteFile(); else { tipsFile().getParentDirectory().createDirectory(); tipsFile().replaceWithText ("Help is off."); } helpBtn.repaint(); };
-    static const char* names[] { "Browse", "Kit", "Pad", "Effects" };
+    static const char* names[] { "Browse", "Kit", "Pad", "Pattern", "Effects" };
     for (int i = 0; i < numPages; ++i) { auto* t = tabs.add (new Press (names[i])); t->onClick = [this, i] { showPage (i); }; content.addAndMakeVisible (t); }
-    everything.roll = [this] (float a) { proc.rollKit (a); say ("Rolled: " + Dice::wordFor (a)); rebuild(); }; content.addAndMakeVisible (everything); content.addAndMakeVisible (matcher);
+    everything.menu = [this] { ui::BestOf::menu (everything); }; everything.roll = [this] (float a) { if (a >= 0.45f && ui::BestOf::wanted()) { closePicker(); bestOf.go (a); return; } proc.rollKit (a); say ("Rolled: " + Dice::wordFor (a)); rebuild(); }; content.addAndMakeVisible (everything); content.addAndMakeVisible (matcher);
+    content.addChildComponent (bestOf); bestOf.setTopLeftPosition (W - 10 - ui::BestOf::W, 50); bestOf.job = rig::judge::Job::Beat;
+    bestOf.start = [this] (float a) { return proc.contest (a); }; bestOf.use = [this] (const rig::judge::Entry& e) { proc.put (e); rebuild(); }; bestOf.hear = [this] { proc.tryOut(); };
     strip = std::make_unique<Strip> (*this); content.addAndMakeVisible (*strip);
-    pages[Browse] = makeBrowsePage (*this); pages[Kit] = makeKitPage (*this); pages[Pad] = makePadPage (*this); pages[Effects] = makeFxPage (*this);
+    pages[Browse] = makeBrowsePage (*this); pages[Kit] = makeKitPage (*this); pages[Pad] = makePadPage (*this); pages[Effects] = makeFxPage (*this); pages[Pattern] = makePatternPage (*this);
     for (auto& pg : pages) content.addChildComponent (*pg);
     content.addChildComponent (veil); veil.onClick = [this] { closePicker(); };
     setResizable (true, true); if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) W / H); setResizeLimits (W * 6 / 10, H * 6 / 10, W * 2, H * 2);
@@ -101,8 +104,8 @@ void KitsmithEditor::Content::paint (juce::Graphics& g)
     card (g, { 160, 9, 300, 36 }, 8, col::raised);
     const bool fresh = ed.note.isNotEmpty() && juce::Time::getMillisecondCounter() - ed.noteAt < 6000; const auto& f = ed.proc.browserFilter; const bool follow = ed.proc.diceFollowsBrowser && ! f.isEmpty();
     static const char* const styles[] { "Your samples", "Hybrid kits", "Designed kits", "Modelled kits" };
-    label (g, fresh ? "" : "Dice", { 860, 12, 238, 14 }, 10, true, soft, juce::Justification::centredRight);
-    label (g, fresh ? ed.note : follow ? f.describe() : juce::String (styles[juce::jlimit (0, 3, ed.proc.diceStyle)]), fresh ? juce::Rectangle<float> (860, 9, 238, 36) : juce::Rectangle<float> (860, 26, 238, 16), 12, false, follow || fresh ? wave : col::text, juce::Justification::centredRight);
+    label (g, fresh ? "" : "Dice", { 962, 12, 136, 14 }, 10, true, soft, juce::Justification::centredRight);
+    label (g, fresh ? ed.note : follow ? f.describe() : juce::String (styles[juce::jlimit (0, 3, ed.proc.diceStyle)]), fresh ? juce::Rectangle<float> (962, 9, 136, 36) : juce::Rectangle<float> (962, 26, 136, 16), 12, false, follow || fresh ? wave : col::text, juce::Justification::centredRight);
 }
 void KitsmithEditor::resized()
 {
@@ -214,8 +217,10 @@ void KitsmithEditor::dropFiles (const juce::StringArray& files, int pad)
     drop (-1); if (pad < 0) pad = selected;
     juce::StringArray audio; for (auto& f : files) if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3")) audio.add (f);
     if (audio.isEmpty()) { say ("Kitsmith takes wav, aiff, flac, ogg and mp3"); return; }
-    if (proc.getLayers (pad).empty()) { addFiles (audio, pad, false); return; }
-    juce::PopupMenu m; juce::Component::SafePointer<KitsmithEditor> s (this); m.addSectionHeader (proc.getPad (pad).name + ": " + (audio.size() == 1 ? juce::File (audio[0]).getFileName() : juce::String (audio.size()) + " samples"));
+    juce::PopupMenu m; juce::Component::SafePointer<KitsmithEditor> s (this); const auto loop = audio.size() == 1 ? kit::piecesOf (audio[0]) : nullptr; const bool cuts = loop != nullptr && loop->slices.size() > 2;
+    if (proc.getLayers (pad).empty() && ! cuts) { addFiles (audio, pad, false); return; }
+    if (cuts) { const auto f = audio[0]; m.addSectionHeader (juce::File (f).getFileName()); m.addItem ("Slice it across the pads", [s, f] { if (s != nullptr) s->cutLoop (f, K::Both); }); m.addItem ("Its rhythm, with this kit's drums", [s, f] { if (s != nullptr) s->cutLoop (f, K::OnlyRhythm); }); m.addSeparator(); }
+    m.addSectionHeader (proc.getPad (pad).name + ": " + (audio.size() == 1 ? juce::File (audio[0]).getFileName() : juce::String (audio.size()) + " samples"));
     m.addItem ("Replace the pad's sound", [s, audio, pad] { if (s != nullptr) s->addFiles (audio, pad, false); }); m.addItem (audio.size() == 1 ? "Add as a new layer" : "Add as new layers", [s, audio, pad] { if (s != nullptr) s->addFiles (audio, pad, true); });
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
 }
@@ -238,6 +243,11 @@ private:
     K& proc; juce::File file; juce::TextButton play { "Play" }, stop { "Stop" }, autoPlay { "Auto-play" };
 };
 }
+void KitsmithEditor::cutLoop (const juce::String& path, int part)
+{
+    juce::String err; if (! proc.cutLoop (path, (K::LoopPart) part, err)) { say (err); return; }
+    selected = 0; layer = 0; rebuild(); say (part == K::OnlySounds ? "On the pads" : "In the pattern"); if (part != K::OnlySounds) showPage (Pattern); proc.tryOut();
+}
 void KitsmithEditor::chooseSamples (int pad, bool add)
 {
     chooser.reset(); auto* pv = new SamplePreview (proc); previewPanel.reset (pv);   // (an earlier dialog goes before its preview panel does)
@@ -251,6 +261,7 @@ void KitsmithEditor::padMenu (int pad)
     m.addSeparator(); m.addItem ("Copy", [s, pad] { if (s == nullptr) return; copied().clear(); for (auto& l : s->proc.getLayers (pad)) copied().push_back (l); });
     m.addItem ("Paste over this", ! copied().empty(), false, [s, pad] { if (s == nullptr) return; s->proc.checkpoint(); juce::StringArray src; for (auto& l : copied()) src.add (l.current()); s->proc.setSamples (pad, src, true); for (int i = 0; i < (int) copied().size(); ++i) s->proc.setLayer (pad, i, copied()[(size_t) i]); s->rebuild(); });
     m.addSeparator(); m.addItem ("Its settings back to where they start", [s, pad] { if (s == nullptr) return; s->proc.checkpoint(); for (int k = 0; k < K::numPadParams; ++k) if (k != K::pOut && k != K::pChoke) { auto* q = s->proc.getPad (pad).params[(size_t) k]; q->setValueNotifyingHost (q->getDefaultValue()); } s->touched(); s->rebuild(); });
+    m.addItem ("One of your own sounds for it", rig::SoundFolder::get().count() > 0, false, [s, pad] { if (s == nullptr) return; const auto f = kit::findFor (pad, juce::Random::getSystemRandom()); if (f.source.isEmpty()) { s->say ("Nothing there suits it"); return; } s->proc.checkpoint(); s->proc.setSamples (pad, { f.source }, true); auto l = s->proc.getLayers (pad)[0]; l.gainDb = f.gainDb; s->proc.setLayer (pad, 0, l); s->rebuild(); s->hit (pad, 0.85f); });
     m.addItem ("Clear its effects", [s, pad] { if (s == nullptr) return; s->proc.checkpoint(); for (int k = 0; k < K::numPadFx; ++k) s->proc.setFxType (pad, k, kit::Fx::Off); s->rebuild(); });
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
 }

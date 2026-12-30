@@ -130,6 +130,7 @@ void Dice::paint (juce::Graphics& g)
 }
 void Dice::mouseDown (const juce::MouseEvent& e)
 {
+    if (menu && e.mods.isPopupMenu()) { menu(); return; }
     const float w = (float) getWidth() * (lock ? 0.5f : 1.0f);
     if (lock && e.position.x >= w) lock(); else if (! (locked && locked()) && roll) { const float a = amountAt ({ 0, 0, w, 10 }, e.position.x); auto fn = roll; juce::MessageManager::callAsync ([s = juce::Component::SafePointer<Dice> (this), fn, a] { if (s != nullptr) fn (a); }); }
     repaint();

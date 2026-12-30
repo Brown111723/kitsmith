@@ -47,7 +47,7 @@ bool KitsmithProcessor::matchTo (const juce::ValueTree& sound, const juce::Strin
     const auto wave = rig::kin::cut (sound, name);
     if (! sound.isValid() || wave.isEmpty()) return false;
     checkpoint(); const juce::ScopedValueSetter<bool> one (holdUndo, true);
-    auto& rng = juce::Random::getSystemRandom();
+    auto& rng = dice();
     auto somewhere = [&rng] (float lo, float hi) { return lo + (hi - lo) * rng.nextFloat(); };
     // the kind of kit the browser is showing, or the one that is here
     if (! browserFilter.isEmpty()) { const juce::ScopedValueSetter<bool> follow (diceFollowsBrowser, true); rollKit (0.5f + 0.25f * amount); }

@@ -19,14 +19,20 @@ aggressive.
 - **Pad**: up to sixteen layers, each an object, a wave or a sample, all at once, in turn, at random or split into bands.
   Each modelled layer has its material, size and shape; its envelope; a drop in pitch; several hits close together (claps,
   flams, crowds); a filter and dirt.
-- **Effects**: three on every pad, four on the kit, from fourteen kinds, and ready-made chains.
+- **Pattern**: a rhythm for the kit, step by step: rolled, drawn, one of twenty ready-made, or a loop's own. It plays in the window
+  or with the song, and drags onto a track as MIDI.
+- **Loops**: slice one across the pads. Its drums are sorted onto the kick, the snare, the hats; its rhythm goes in the pattern,
+  feel and all, to change as you like. Or take only the rhythm, or only the drums.
+- **Effects**: every pad's side by side; three on every pad, four on the kit, from fourteen kinds, and ready-made chains.
 - **Dice and locks** on everything. Where you click a dice is how far it goes: a nudge at its left edge, anything at its
   right. A new kit comes out as loud as the others. And undo.
 - **Match** makes a kit that belongs with another sound: any Synsmith, Kitsmith or Rigsmith open in the same program. The drums are
   made of its wave, its materials and its dirt. Left to right on the button is close to distant.
 - **Heard by the others**: a pad on another track can dip under the kick, or the snare can open its filter. Each kind of
   drum can be listened to by itself.
-- **Your own samples**: drop them on a pad, as the whole sound or as another layer, or point the dice at your folders.
+- **The best of forty**: from the middle of the big dice on, it makes up to forty kits, listens to each, leaves out the squashed, hissy
+  and dull ones, and offers the best three. Like and Not for me teach it.
+- **Your own samples**: a folder, listened to and sorted; the dice put hits and pieces of loops on the pads they suit. Or drop them on a pad, as the whole sound or as another layer, or point the dice at your folders.
 
 ## Building
 

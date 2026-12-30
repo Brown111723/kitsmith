@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Family/Panel.h"
+#include "Family/BestOf.h"
 #include "KitColours.h"
 #include "Kitsmith.h"
 #include "KitDrums.h"
@@ -56,7 +57,7 @@ class Dice : public juce::Component, public juce::TooltipClient
 {
 public:
     Dice (juce::String w, bool bare = false) : what (std::move (w)), plainLook (bare) {}
-    std::function<void (float)> roll; std::function<bool()> locked; std::function<void()> lock;
+    std::function<void (float)> roll; std::function<bool()> locked; std::function<void()> lock, menu;      // menu: right-click
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override { repaint(); } void mouseExit (const juce::MouseEvent&) override { repaint(); }
     void mouseDown (const juce::MouseEvent&) override;
@@ -112,5 +113,8 @@ std::unique_ptr<Page> makeBrowsePage (KitsmithEditor&);
 std::unique_ptr<Page> makeKitPage (KitsmithEditor&);
 std::unique_ptr<Page> makePadPage (KitsmithEditor&);
 std::unique_ptr<Page> makeFxPage (KitsmithEditor&);
+std::unique_ptr<Page> makePatternPage (KitsmithEditor&);
+/** The user's own sounds: in place of the kits on the Browse page. */
+std::unique_ptr<Page> makeSoundsView (KitsmithEditor&);
 }
 } // namespace ts

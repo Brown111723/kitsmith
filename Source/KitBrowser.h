@@ -13,12 +13,17 @@ struct KitInfo
     juce::String name, category, description, style;   // style: Classic, Acoustic, Designed, Hybrid, Brutal
     juce::StringArray genre, mood, character;
     juce::String intensity;
+    /** Its own tags, and the browser's words they come under. */
     juce::StringArray allTags() const;
+    /** The first few of those words. */
+    juce::String tagLine() const;
 };
+/** A word that is only for the dice: no kit on the shelf is made of the user's own sounds. */
+inline const char* const yourSamples = "Your samples";
 
 const std::vector<KitInfo>& kitLibrary();
 int findKitInfo (const juce::String& name);
-/** The tag groups and their tags, in order: Genre, Mood, Character, Intensity, Style. */
+/** The browser's words, in groups. */
 const std::vector<std::pair<juce::String, juce::StringArray>>& kitTagGroups();
 /** The library's categories, in order. */
 juce::StringArray libraryCategories();

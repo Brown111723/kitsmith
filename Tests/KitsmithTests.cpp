@@ -3,6 +3,8 @@
 #include "../Source/Kitsmith.h"
 #include "../Source/KitDrums.h"
 #include "../Source/KitDice.h"
+#include "../Source/KitSamples.h"
+#include "../Source/KitUi.h"
 #include <chrono>
 #include <iostream>
 
@@ -48,9 +50,69 @@ static double unlike (const Take& t, double a, double b, double len) { double d 
 static void alone (K& k, int drum, int pad) { k.loadMasterChain ("Clean"); *k.punish = 0; *k.twist = 0; *k.volume = 0; k.putDrum (pad, drum); k.getPad (pad).setValue (K::pVol, k.getPad (pad).value (K::pVol) - kit::drumLevel (kit::drums()[(size_t) drum].group)); k.getPad (pad).setValue (K::pPan, 0); }
 static std::vector<Note> groove() { std::vector<Note> v; for (int s = 0; s < 32; ++s) { const double t = 0.05 + s * 0.125; const int q = s % 16; if (q == 0 || q == 6 || q == 10) v.push_back ({ t, 36, 0.9f }); if (q == 4 || q == 12) v.push_back ({ t, 38, 0.9f }); v.push_back ({ t, q == 14 ? 46 : 42, q % 4 == 0 ? 0.8f : 0.5f }); if (s >= 28) v.push_back ({ t, 48 - (s - 28) % 3 * 3 - (s == 30 ? 1 : 0), 0.85f }); if (s == 0 || s == 16) v.push_back ({ t, 49, 0.9f }); } return v; }
 
+/** The rhythm, played by itself for a while. */
+static Take pattern (K& k, double secs) { k.playPattern (true); const auto t = play (k, {}, secs); k.playPattern (false); return t; }
+static void round15()
+{
+    {
+        // the words and the effects they ask for
+        const auto& lib = kit::kitLibrary(); juce::StringArray empty; for (auto& [g, tags] : kit::kitTagGroups()) for (auto& t : tags) { kit::KitFilter f; f.tags.add (t); if (kit::filterKits (f).size() < 3) empty.add (t); } check (empty.isEmpty(), "every word in the browser finds kits " + empty.joinIntoString (", ")); juce::ignoreUnused (lib);
+        auto count = [] (K& k) { int n = 0; for (int i = 0; i < 16; ++i) for (int q = 0; q < K::numPadFx; ++q) n += k.padFx (i, q).type.load() != 0; return n; }; int few = 0, broken = 0; juce::StringArray said;
+        for (const char* t : { "Distorted", "Industrial", "Metallic", "Huge", "Lo-fi", "Trap" }) { K k; k.prepareToPlay (48000, 256); k.browserFilter.tags = { t }; k.setSectionLocked (3, K::SecPadFx, true); const auto was = k.padFx (3, 0).toString(); k.rollKit (0.7f); const int n = count (k); said.add (juce::String (t) + " " + juce::String (n)); if (n < 2 || k.dressPlan().empty() || k.padFx (3, 0).toString() != was) ++few; const auto y = play (k, groove(), 3.0); if (! y.finite || y.peak > 2 || y.loud < -28) ++broken; }
+        check (few == 0 && broken == 0, "the dice put the effects on that the words ask for (" + said.joinIntoString (", ") + ")");
+    }
+    {
+        // the rhythm: kept, played in time, taken out as MIDI
+        K k; k.prepareToPlay (48000, 256); juce::Random r (2); int bad = 0; for (auto& b : kit::beats()) { for (auto& [pad, row] : b.rows) if ((int) juce::String (row).length() != b.steps) { ++bad; std::cout << "      " << b.name << " row " << pad << " has " << juce::String (row).length() << std::endl; } const auto p = kit::play (b, r); if (p.hits.size() < 5 || p.beats() < 4) ++bad; } check (bad == 0, juce::String ((int) kit::beats().size()) + " ready-made rhythms read as written");
+        kit::Pattern p; p.steps = 16; p.tempo = 120; for (int s = 0; s < 16; s += 4) p.put (0, s, 1.0f); p.put (1, 6, 0.6f); p.hits.back().shift = 0.25f; k.setPattern (p); const auto q = kit::Pattern::read (p.text()); check (q.hits.size() == p.hits.size() && q.steps == 16 && std::abs (q.hits.back().shift - 0.25f) < 0.01f && q.text() == p.text(), "a rhythm is kept as it is");
+        alone (k, kit::findDrum ("Fist"), 0); *k.human = 0; for (int f = 0; f < 3; ++f) k.setFxType (0, f, kit::Fx::Off); k.setMuted (1, true); const auto t = pattern (k, 4.0); std::vector<int> on; int quiet = 0; for (int i = 0; i < (int) t.l.size(); ++i) { if (std::abs (t.l[(size_t) i]) > 0.02f) { if (on.empty() || i - on.back() > 12000) on.push_back (i); } juce::ignoreUnused (quiet); }
+        bool time = on.size() >= 7; for (size_t i = 1; i < on.size(); ++i) time = time && std::abs ((on[i] - on[i - 1]) - 24000) < 500; check (time, "it plays in time, round and round (" + juce::String ((int) on.size()) + " beats in four seconds)");
+        const auto m = k.patternMidiFile(); int notes = 0; for (int i = 0; i < m.getNumTracks(); ++i) for (auto* e : *m.getTrack (i)) notes += e->message.isNoteOn(); check (notes == 5, "and comes out as MIDI"); K z; juce::MemoryBlock mb; k.getStateInformation (mb); z.setStateInformation (mb.getData(), (int) mb.getSize()); check (z.getPattern().text() == k.getPattern().text(), "with the project too");
+        // (nothing rings on when it is stopped, and the host's own notes still play)
+        play (k, {}, 4.0); check (play (k, {}, 0.5).loud < -80 && play (k, { { 0.02, 36, 0.9f } }, 1.0).loud > -40, "stopped, it is quiet, and keys still play"); k.setLocked (0, true); for (int j = 0; j < 4; ++j) k.rollPattern (0.3f + 0.2f * (float) j); int kicks = 0; for (auto& h : k.getPattern().hits) kicks += h.pad == 0; std::cout << "      rolled: " << k.getPattern().name << ", " << k.getPattern().hits.size() << " hits, " << kicks << " on the locked pad" << std::endl; k.undo(); check (! k.getPattern().isEmpty(), "the rhythm dice");
+    }
+    {
+        // a loop made here: kick, hat, snare, hat, twice; cut up it is three drums and it sounds as it did
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("kitsmith-test"); dir.createDirectory(); const auto f = dir.getChildFile ("test loop 120 bpm.wav"); f.deleteFile(); juce::AudioBuffer<float> a (2, 96000 * 2); a.clear(); juce::Random r (9); float lp = 0;
+        for (int b = 0; b < 16; ++b) for (int i = 0; i < 11000; ++i) { const float t = (float) i / 48000, n = r.nextFloat() * 2 - 1; lp += 0.35f * (n - lp); const int w = b % 4; const float x = w == 0 ? 0.8f * std::sin (6.2832f * (55 * t + 6 * (1 - std::exp (-t * 40)))) * std::exp (-t * 12) : w == 2 ? 0.7f * lp * std::exp (-t * 18) + 0.25f * std::sin (6.2832f * 190 * t) * std::exp (-t * 22) : 0.28f * (n - lp) * std::exp (-t * 55); const int at = b * 12000 + i; if (at < a.getNumSamples()) for (int c = 0; c < 2; ++c) a.addSample (c, at, x); }
+        { juce::WavAudioFormat w; std::unique_ptr<juce::OutputStream> os = f.createOutputStream(); if (auto wr = w.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (48000).withNumChannels (2).withBitsPerSample (24))) wr->writeFromAudioSampleBuffer (a, 0, a.getNumSamples()); }
+        K k; k.prepareToPlay (48000, 256); juce::String err; const bool cut = k.cutLoop (f.getFullPathName(), K::Both, err); int used = 0; for (int i = 0; i < 16; ++i) used += ! k.getLayers (i).empty(); const auto& p = k.getPattern(); std::cout << "      " << used << " drums (" << k.getPad (0).name << ", " << k.getPad (1).name << ", " << k.getPad (4).name << "), " << p.hits.size() << " hits in " << p.steps << " steps at " << p.tempo << " " << err << std::endl;
+        check (cut && used >= 3 && used <= 5 && ! k.getLayers (0).empty() && ! k.getLayers (1).empty() && ! k.getLayers (4).empty() && p.hits.size() == 16 && p.steps == 32 && std::abs (p.tempo - 120) < 0.5f, "a loop is cut into its drums, kick on the kick, snare on the snare, hat on the hat");
+        // it lines up with the loop it came from
+        k.reset(); const auto t = pattern (k, 4.0); double ab = 0, aa = 0, bb = 0; for (int i = 0; i < 180000; i += 960) { double x = 0, y = 0; for (int q = i; q < i + 960; ++q) { x += std::pow (a.getSample (0, q), 2); y += std::pow (t.l[(size_t) q], 2); } x = std::sqrt (x); y = std::sqrt (y); ab += x * y; aa += x * x; bb += y * y; } const double like = ab / std::sqrt (aa * bb + 1e-12); check (like > 0.9, "and the pattern puts it back together (" + juce::String (like, 3) + ")");
+        k.undo(); check (k.kitName == "Room Tone Zero" && k.getPattern().isEmpty(), "in one step to undo"); const auto kick = k.describePad (0); k.cutLoop (f.getFullPathName(), K::OnlyRhythm, err); check (k.describePad (0) == kick && k.getPattern().hits.size() == 16, "or only its rhythm");
+        k.cutLoop (f.getFullPathName(), K::Both, err); juce::MemoryBlock m; k.getStateInformation (m); K z; z.prepareToPlay (48000, 256); z.setStateInformation (m.getData(), (int) m.getSize()); check (z.getLayers (0).size() == 1 && z.getLayers (0)[0].ok() && z.getLayers (0)[0].source.startsWith ("cut:"), "and the pieces come back with the project"); f.deleteFile();
+    }
+    {
+        // many made to one side, the best three offered
+        K k; k.prepareToPlay (48000, 256); k.setLocked (0, true); const auto p0 = k.getLayers (0)[0].current(); const auto was = k.kitName; const int members = (int) rig::kin::all().size(); rig::judge::Contest::threads() = 3; const double t0 = juce::Time::getMillisecondCounterHiRes(); auto c = k.contest (0.7f, 12, 600); int most = 0; while (! c->finished()) { most = juce::jmax (most, (int) rig::kin::all().size()); juce::Thread::sleep (5); } const auto best = c->best (3); rig::judge::Contest::threads() = 0;
+        std::cout << "      " << c->made() << " kits in " << juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) * 0.001, 1) << " s:"; for (auto& e : best) std::cout << " " << juce::String (e.score, 0) << " " << e.name << ";"; std::cout << " " << ui::BestOf::describe (best).joinIntoString (" / ") << std::endl; check (best.size() == 3 && k.kitName == was && most == members, "the dice make many to one side, out of sight");
+        bool fine = true; for (auto& e : best) { k.put (e); const auto t = play (k, groove(), 3.0); fine = fine && t.finite && t.peak < 2 && t.loud > -28 && k.getLayers (0)[0].current() == p0; } k.undo(); k.undo(); k.undo(); check (fine && k.kitName == was, "each of the best three plays, what is locked stays, and undo goes back");
+    }
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init; const juce::StringArray args (argv + 1, argc - 1); const auto& ds = kit::drums();
+    rig::SoundFolder::home() = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("kit-sounds.json"); rig::judge::Taste::home() = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("taste-test.txt");
+    if (args.contains ("--loops"))
+    {
+        // --loops <folder> <out>: each loop there cut up, and played back by the pattern
+        const int a = args.indexOf ("--loops"); auto& f = rig::SoundFolder::get(); f.choose (juce::File (args[a + 1])); f.wait (600000); const juce::File out (args[a + 2]); out.createDirectory();
+        for (auto& e : f.all()) { if (e.facts.kind != rig::RecordingFacts::Loop && e.facts.kind != rig::RecordingFacts::Pulse) continue; K k; k.prepareToPlay (48000, 256); juce::String err; if (! k.cutLoop (e.path, K::Both, err)) { std::cout << "no: " << e.name << ": " << err << std::endl; continue; } juce::StringArray n; for (int i = 0; i < 16; ++i) if (! k.getLayers (i).empty()) n.add (k.getPad (i).name); const auto& p = k.getPattern(); const auto src = kit::loadSample (e.path); const auto t = pattern (k, juce::jmin (12.0, p.beats() * 60 / p.tempo));
+            double ab = 0, aa = 0, bb = 0; const int w = 960; const auto facts = kit::piecesOf (e.path)->facts; for (int at = 0; at + w < (int) t.l.size(); at += w) { double x = 0, y = 0; for (int i = 0; i < w; ++i) { const int q = (int) (((at + i) / 48000.0 + facts.begin) * src->rate); if (q < src->audio.getNumSamples()) x += std::pow (src->audio.getSample (0, q), 2); y += std::pow (t.l[(size_t) (at + i)], 2); } x = std::sqrt (x); y = std::sqrt (y); ab += x * y; aa += x * x; bb += y * y; }
+            std::cout << juce::String (ab / std::sqrt (aa * bb + 1e-12), 2) << " " << n.size() << " drums, " << p.hits.size() << " hits/" << p.steps << " " << kit::Pattern::rates()[p.rate] << " " << p.tempo << "  " << e.name << ": " << n.joinIntoString (", ") << (t.finite && t.peak < 2 && t.loud > -30 ? "" : "  BROKEN " + juce::String (t.loud, 0) + " " + juce::String (t.peak, 1)) << std::endl; wav (t, out.getChildFile (e.name + ".wav")); }
+        return 0;
+    }
+    if (args.contains ("--best"))
+    {
+        // --best <folder or -> <out> <how many> [words...]
+        const int a = args.indexOf ("--best"); if (args[a + 1] != "-") { auto& f = rig::SoundFolder::get(); f.choose (juce::File (args[a + 1])); f.wait (600000); } const juce::File out (args[a + 2]); out.createDirectory();
+        for (int q = 0; q < args[a + 3].getIntValue(); ++q) { K k; k.prepareToPlay (48000, 256); for (int i = a + 4; i < args.size(); ++i) k.browserFilter.tags.add (args[i]); const double t0 = juce::Time::getMillisecondCounterHiRes(); auto c = k.contest (0.7f, 40, 600); while (! c->finished()) juce::Thread::sleep (10); auto every = c->best (100); std::vector<float> sc; for (auto& e : every) sc.push_back (e.score); std::sort (sc.begin(), sc.end()); std::cout << every.size() << " in " << juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) * 0.001, 1) << " s, scores " << (int) sc.front() << " / " << (int) sc[sc.size() / 2] << " / " << (int) sc.back() << std::endl;
+            const auto best = c->best (3); const auto w = ui::BestOf::describe (best); int n = 0; for (auto& e : best) { k.put (e); k.rollPattern (0.6f); const auto t = pattern (k, 8.0); juce::StringArray fx, own; for (int i = 0; i < 16; ++i) { for (int z = 0; z < 3; ++z) if (k.padFx (i, z).type.load() != 0) fx.add (kit::Fx::typeNames()[k.padFx (i, z).type.load()]); for (auto& l : k.getLayers (i)) if (kit::cutPath (l.source).isNotEmpty()) own.add (k.getPad (i).name + "=" + l.name()); } std::cout << "  " << w[n++] << " " << juce::String (e.score, 0) << " (" << e.traits.text() << ") " << e.name << ", " << k.getPattern().name << ", fx: " << fx.joinIntoString (" ") << " | own: " << own.joinIntoString (", ") << (t.finite && t.peak < 2 && t.loud > -30 ? "" : "  BROKEN") << std::endl; wav (t, out.getChildFile (juce::String (q + 1) + "-" + juce::String (n) + ".wav")); } }
+        return 0;
+    }
+    if (args.contains ("--new")) { round15(); std::cout << good << " passed, " << bad << " failed" << std::endl; return bad; }
     if (args.contains ("--trim"))
     {
         juce::String inc ("// from KitsmithTests --trim: each drum as loud as the others\nstatic const DrumTrim drumTrims[] = {\n");
@@ -152,5 +214,6 @@ int main (int argc, char** argv)
         k.browserFilter.category = "Trailer Ensemble"; check (k.matchTo (other.kinSound(), other.kinName(), 0.8f) && play (k, groove(), 2.0).loud > -28, "and a kind of kit chosen in the browser"); const auto s = k.kinSound(); juce::String err; rig::LayerBlock b; check (b.loadWave (rig::kin::cut (s, k.kinName()), err) && b.wave()->frames == 24 && ! rig::kin::partsOf (s, "layer").empty(), "a kit can be matched too");
         K rec; rec.loadFactoryKit ("Wreckage"); check (rig::kin::cut (rec.kinSound(), rec.kinName()).startsWith ("cut:"), "even a recorded one");
     }
+    round15();
     std::cout << good << " passed, " << bad << " failed" << std::endl; return bad == 0 ? 0 : 1;
 }

@@ -163,14 +163,6 @@ juce::File favouritesFile()
 }
 }
 
-juce::StringArray KitInfo::allTags() const
-{
-    juce::StringArray t;
-    t.addArray (genre); t.addArray (mood); t.addArray (character);
-    t.add (intensity); t.add (style);
-    return t;
-}
-
 const std::vector<KitInfo>& kitLibrary()
 {
     static const std::vector<KitInfo> lib = []
@@ -217,23 +209,39 @@ juce::StringArray libraryCategories()
              "Metal", "Rock", "Pop & Punk", "Indie", "Electronic & Synth" };
 }
 
+namespace
+{
+/** The words the browser shows, in groups, and the kits' own tags that mean much the same (a search still finds those). */
+struct Word { const char* name; const char* also; };
+struct Group { const char* name; std::vector<Word> words; };
+const std::vector<Group>& sorted()
+{
+    static const std::vector<Group> g {
+        { "Genre", { { "Industrial", "" }, { "Cinematic", "Orchestral" }, { "Trailer", "" }, { "Doom", "" }, { "Metal", "" }, { "Rock", "Punk Indie" }, { "Pop", "" }, { "Trap", "" }, { "Electronic", "" }, { "Tribal", "" }, { "Lo-fi", "" }, { "Game Score", "" } } },
+        { "Feel", { { "Dark", "Ominous" }, { "Aggressive", "Chaotic" }, { "Tense", "" }, { "Epic", "Triumphant" }, { "Ritual", "" }, { "Mechanical", "" }, { "Driving", "" }, { "Chaotic", "" }, { "Melancholic", "" }, { "Uplifting", "Triumphant" } } },
+        { "Texture", { { "Distorted", "Crushed" }, { "Dirty", "Vintage" }, { "Metallic", "" }, { "Organic", "" }, { "Synthetic", "" }, { "Deep", "" }, { "Huge", "Wide" }, { "Roomy", "" }, { "Punchy", "" }, { "Tight", "" }, { "Clean", "" }, { "Vintage", "" } } },
+        { "How hard", { { "Soft", "" }, { "Moderate", "" }, { "Strong", "" }, { "Heavy", "" }, { "Extreme", "" } } },
+        { "Made of", { { "Modelled", "" }, { "Recorded", "Acoustic Designed Brutal" }, { "Synthesised", "Hybrid Classic" }, { yourSamples, "" } } } };
+    return g;
+}
+}
+
 const std::vector<std::pair<juce::String, juce::StringArray>>& kitTagGroups()
 {
-    static const std::vector<std::pair<juce::String, juce::StringArray>> g = []
-    {
-        std::vector<std::pair<juce::String, juce::StringArray>> out { { "Genre", {} }, { "Mood", {} }, { "Character", {} },
-                                                                      { "Intensity", { "Soft", "Moderate", "Strong", "Heavy", "Extreme" } },
-                                                                      { "Style", { "Modelled", "Brutal", "Designed", "Hybrid", "Acoustic", "Classic" } } };
-        for (auto& k : kitLibrary())
-        {
-            for (auto& t : k.genre) out[0].second.addIfNotAlreadyThere (t);
-            for (auto& t : k.mood) out[1].second.addIfNotAlreadyThere (t);
-            for (auto& t : k.character) out[2].second.addIfNotAlreadyThere (t);
-        }
-        for (int i : { 0, 1, 2 }) out[(size_t) i].second.sortNatural();
-        return out;
-    }();
-    return g;
+    static const std::vector<std::pair<juce::String, juce::StringArray>> all = [] { std::vector<std::pair<juce::String, juce::StringArray>> v; for (auto& g : sorted()) { juce::StringArray t; for (auto& w : g.words) t.add (w.name); v.push_back ({ g.name, t }); } return v; }();
+    return all;
+}
+
+juce::StringArray KitInfo::allTags() const
+{
+    juce::StringArray t; t.addArray (genre); t.addArray (mood); t.addArray (character); t.add (intensity); t.add (style); const auto own = t;
+    for (auto& g : sorted()) for (auto& w : g.words) for (auto& a : juce::StringArray::fromTokens (w.also, " ", "")) if (a.isNotEmpty() && own.contains (a)) t.addIfNotAlreadyThere (w.name);
+    return t;
+}
+juce::String KitInfo::tagLine() const
+{
+    juce::StringArray s; const auto mine = allTags(); for (auto& g : sorted()) if (juce::String (g.name) != "Made of" && juce::String (g.name) != "How hard") for (auto& w : g.words) if (mine.contains (w.name) && s.size() < 5) s.add (w.name);
+    return s.joinIntoString (", ").toLowerCase();
 }
 
 juce::String KitFilter::describe() const
@@ -257,7 +265,7 @@ std::vector<int> filterKits (const KitFilter& f)
         if (f.favourites && ! kitFavourites().contains (k.name)) continue;
         const auto tags = k.allTags();
         bool all = true;
-        for (auto& t : f.tags) all = all && tags.contains (t);
+        for (auto& t : f.tags) all = all && (t == yourSamples || tags.contains (t));
         if (! all) continue;
         if (f.search.isNotEmpty())
         {
