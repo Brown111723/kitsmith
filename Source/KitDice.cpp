@@ -256,7 +256,7 @@ void KitsmithProcessor::rollKit (float amount, rig::judge::Traits* heard)
         edited(); if (heard != nullptr) *heard = hear(); return;
     }
     const auto pool = dicePool();
-    if (pool.empty()) { diceNudge = 0.03f + 0.17f * amount; diceKit(); dress (r); if (heard != nullptr) *heard = hear(); return; }
+    if (pool.empty()) { diceNudge = 0.03f + 0.17f * amount; diceKit(); dress (r); easeOff(); if (heard != nullptr) *heard = hear(); return; }
     const auto& lib = kit::kitLibrary();
     const auto base = kit::kitSnapshot (lib[(size_t) pool[(size_t) r.nextInt ((int) pool.size())]].name);
     kit::DesignedKit k = base;
@@ -277,7 +277,7 @@ void KitsmithProcessor::rollKit (float amount, rig::judge::Traits* heard)
     for (int i = 0; i < numPads; ++i) if (! locked[(size_t) i]) { putBack (i, keep[(size_t) i]); if (! sectionLock[(size_t) i][SecLayers]) keepLockedLayers (i, before[(size_t) i]); }
     for (int s = 0; s < numMasterFx; ++s) if (masterLocked || juce::StringArray::fromTokens (master[s], "|", "")[3] == "1") { masterFxSet[(size_t) s].fromString (master[s]); prepareSlot (-1, s); }
         else varyFx (masterFxSet[(size_t) s], r, amount * 0.4f);
-    takeSamples (r, amount); dress (r);
+    takeSamples (r, amount); dress (r); easeOff();
     if (const float l = loudness (heard); l > -60.0f) { *volume = juce::jlimit (-24.0f, 6.0f, -18.0f - l); if (heard != nullptr) heard->v[rig::judge::Traits::Loud] += volume->get(); }
     auto called = browserFilter; called.tags.removeString (kit::yourSamples); called.search.clear();
     kitName = "New " + (called.isEmpty() || ! diceFollowsBrowser ? juce::String ("kit") : called.describe().toLowerCase() + " kit");

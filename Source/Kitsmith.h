@@ -378,6 +378,8 @@ private:
     std::unique_ptr<juce::Random> ownDice;          // (its own: the shared one is the message thread's)
     juce::Random& dice() { return ownDice != nullptr ? *ownDice : juce::Random::getSystemRandom(); }
     void dress (juce::Random&, int only = -1);      // effects on the pads, by the words chosen
+    float grit() const, gritAllowed() const;         // how much dirt there is, and how much the words chosen ask for
+    void easeOff();                                 // brings the one down to the other
     void putFx (int pad, kit::Fx::Type, juce::Random&);
     void takeSamples (juce::Random&, float amount, int only = -1);
     kit::Pattern pattern;

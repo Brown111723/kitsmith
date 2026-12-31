@@ -87,7 +87,7 @@ Found findFor (int pad, juce::Random& r, const juce::StringArray& no)
         // (a held note is no drum, unless it is wanted as a wash)
         const bool wash = pad == 10 || pad == 13 || pad == 14; if ((e.facts.kind == F::Tone || e.facts.kind == F::Noise) && ! (wash && r.nextFloat() < 0.4f)) continue;
         const auto p = piecesOf (e.path); if (p == nullptr) continue;
-        for (auto& s : p->slices) { const auto src = p->slices.size() == 1 && s.from == 0 ? e.path : s.source (e.path); if (no.contains (src)) continue; const float v = suits (s, pad) + 1.3f * r.nextFloat(); if (v > most) { most = v; best = { src, e.name, levelFor (s) }; } }
+        for (auto& s : p->slices) { const auto src = p->slices.size() == 1 && s.from == 0 ? e.path : s.source (e.path); if (no.contains (src) || s.loud < -30.0f) continue; const float v = suits (s, pad) + 1.3f * r.nextFloat(); if (v > most) { most = v; best = { src, e.name, levelFor (s) }; } }
     }
     return best;
 }

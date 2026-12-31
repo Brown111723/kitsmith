@@ -104,6 +104,18 @@ int main (int argc, char** argv)
             std::cout << juce::String (ab / std::sqrt (aa * bb + 1e-12), 2) << " " << n.size() << " drums, " << p.hits.size() << " hits/" << p.steps << " " << kit::Pattern::rates()[p.rate] << " " << p.tempo << "  " << e.name << ": " << n.joinIntoString (", ") << (t.finite && t.peak < 2 && t.loud > -30 ? "" : "  BROKEN " + juce::String (t.loud, 0) + " " + juce::String (t.peak, 1)) << std::endl; wav (t, out.getChildFile (e.name + ".wav")); }
         return 0;
     }
+    if (args.contains ("--briefs"))
+    {
+        // --briefs <folder> <list> <out>: a line each, "number|words, words|a ready-made rhythm"
+        const int a = args.indexOf ("--briefs"); auto& f = rig::SoundFolder::get(); f.choose (juce::File (args[a + 1])); f.wait (600000); const juce::File out (args[a + 3]); out.createDirectory(); juce::StringArray lines; juce::File (args[a + 2]).readLines (lines); rig::judge::Contest::threads() = 2;
+        for (auto& line : lines)
+        {
+            const auto w = juce::StringArray::fromTokens (line, "|", ""); if (w.size() < 3) continue; K k; k.prepareToPlay (48000, 256); k.browserFilter.tags = juce::StringArray::fromTokens (w[1], ",", ""); k.browserFilter.tags.trim();
+            auto c = k.contest (0.7f, 16, 600); while (! c->finished()) juce::Thread::sleep (10); const auto best = c->best (1); if (best.empty()) continue; const auto& e = best[0]; k.put (e); juce::Random r (w[0].hashCode()); for (auto& b : kit::beats()) if (w[2] == b.name) k.setPattern (kit::play (b, r));
+            const auto t = pattern (k, 7.5); wav (t, out.getChildFile (w[0] + ".wav")); out.getChildFile (w[0] + ".xml").replaceWithText (e.state["xml"].toString()); std::cout << w[0] << "|" << juce::String (e.score, 0) << "|" << e.traits.text() << "|off " << juce::String (e.against, 0) << "|" << k.getPattern().name << (t.finite && t.peak < 2 && t.loud > -34 ? "" : "  BROKEN") << std::endl;
+        }
+        return 0;
+    }
     if (args.contains ("--best"))
     {
         // --best <folder or -> <out> <how many> [words...]

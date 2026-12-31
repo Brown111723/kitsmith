@@ -12,10 +12,10 @@ struct Wish { const char* word; std::vector<F::Type> from; int pads; const char*
 const std::vector<Wish>& wishes()
 {
     static const std::vector<Wish> w {
-        { "Distorted", { F::Drive, F::Punish, F::Crush }, 5, "Drive, Punish or Crush on five pads." },
-        { "Dirty", { F::Drive, F::Crush, F::Tape }, 4, "Drive, Crush or Tape on four pads." },
-        { "Aggressive", { F::Punish, F::Drive, F::Transient }, 4, "Punish, Drive or a harder attack on four." },
-        { "Industrial", { F::Crush, F::Resonator, F::Punish }, 4, "Crush, Punish and ringing metal." },
+        { "Distorted", { F::Drive, F::Punish, F::Crush }, 3, "Drive, Punish or Crush on three pads." },
+        { "Dirty", { F::Drive, F::Crush, F::Tape }, 3, "Drive, Crush or Tape on three pads." },
+        { "Aggressive", { F::Punish, F::Drive, F::Transient }, 3, "Punish, Drive or a harder attack on three." },
+        { "Industrial", { F::Crush, F::Resonator, F::Punish }, 3, "Crush, Punish and ringing metal." },
         { "Metallic", { F::Resonator }, 3, "Three pads rung through metal." },
         { "Punchy", { F::Transient, F::Punish }, 4, "Harder attacks: Transient and Punish." },
         { "Tight", { F::Transient }, 3, "Shorter tails on three pads." },
@@ -27,7 +27,7 @@ const std::vector<Wish>& wishes()
         { "Tribal", { F::Reverb, F::Tape }, 3, "Rooms and tape on three pads." },
         { "Doom", { F::Drive, F::Reverb }, 3, "Drive and dark rooms." },
         { "Trap", { F::Reverb, F::Delay, F::Width }, 2, "A room on the clap, an echo or width up top." },
-        { "Electronic", { F::Delay, F::Filter, F::Crush, F::Chorus }, 3, "Delays, filters and Crush." },
+        { "Electronic", { F::Filter, F::Delay }, 2, "Filters and a delay on two pads." },
         { "Mechanical", { F::Crush, F::Resonator, F::Delay }, 3, "Crush, metal and short echoes." },
         { "Driving", { F::Delay, F::Transient }, 2, "An echo in time with the song." },
         { "Chaotic", { F::Crush, F::Delay, F::Resonator, F::Filter }, 4, "Crush, echoes, metal and filters." },
@@ -35,7 +35,7 @@ const std::vector<Wish>& wishes()
         { "Vintage", { F::Tape }, 4, "Tape on four pads." },
         { "Dark", { F::Tape, F::Reverb, F::Filter }, 3, "Tape, dark rooms and filters." },
         { "Tense", { F::Delay, F::Filter, F::Resonator }, 3, "Echoes, filters and metal." },
-        { "Synthetic", { F::Filter, F::Crush, F::Chorus }, 3, "Filters, Crush and chorus." },
+        { "Synthetic", { F::Filter, F::Chorus }, 2, "Filters and chorus on two pads." },
         { "Deep", { F::Punish, F::Reverb }, 2, "Punish low down, a room above it." },
         { "Melancholic", { F::Reverb, F::Delay, F::Tape }, 3, "Rooms, echoes and tape." } };
     return w;
@@ -137,6 +137,36 @@ void KitsmithProcessor::takeSamples (juce::Random& r, float amount, int only)
 //==============================================================================
 rig::judge::Traits KitsmithProcessor::hear() const { rig::judge::Traits t; loudness (&t); if (t.ok) t.v[rig::judge::Traits::Loud] += volume->get(); return t; }
 
+namespace
+{
+float gritOf (const kit::FxSettings& s)
+{
+    if (! s.on.load()) return 0; auto k = [&s] (int i) { return s.knob[(size_t) i].load(); }; const float mix = s.mix.load();
+    switch ((F::Type) s.type.load()) { case F::Drive: return mix * juce::jlimit (0.0f, 1.0f, k (0) / 100.0f); case F::Punish: return mix * juce::jlimit (0.0f, 1.0f, k (0) * 0.01f * (0.35f + k (1) / 150.0f)); case F::Crush: return mix * juce::jlimit (0.1f, 1.0f, (12.0f - k (0)) / 7.0f); default: return 0; }
+}
+}
+float KitsmithProcessor::gritAllowed() const { float a = 0.9f; if (diceFollowsBrowser) for (auto& t : browserFilter.tags) a = juce::jmax (a, t == "Distorted" ? 1.7f : t == "Dirty" || t == "Industrial" || t == "Aggressive" || t == "Chaotic" || t == "Lo-fi" ? 1.3f : 0.9f); return a; }
+float KitsmithProcessor::grit() const
+{
+    // the drums heard most count for most; what is over the whole kit is over all of them
+    float g = 0; for (int i = 0; i < numPads; ++i) { float p = 0; for (auto& s : padFxSet[(size_t) i]) p += gritOf (s); g += juce::jmin (1.2f, p) * (i < 5 ? 0.6f : 0.25f); }
+    for (auto& s : masterFxSet) g += 1.6f * gritOf (s); return g + 0.012f * juce::jmax (0.0f, punish->get() - 20.0f);
+}
+void KitsmithProcessor::easeOff()
+{
+    // dirt over the whole kit takes the punch out of all of it at once: a little drive at most, and crushing only if it is asked for
+    if (! masterLocked) for (int s = 0; s < numMasterFx; ++s)
+    {
+        auto& f = masterFxSet[(size_t) s]; if (f.locked || ! f.on.load()) continue; const auto t = (F::Type) f.type.load(); auto word = [this] (const char* w) { return diceFollowsBrowser && browserFilter.tags.contains (w); };
+        if (t == F::Crush) { if (! word ("Lo-fi")) { f.set (F::Off); prepareSlot (-1, s); } else f.mix = juce::jmin (0.2f, f.mix.load()); }
+        else if (t == F::Drive) f.mix = juce::jmin (word ("Distorted") ? 0.3f : 0.18f, f.mix.load());
+        else if (t == F::Punish) f.mix = juce::jmin (0.4f, f.mix.load());
+    }
+    const float have = grit(), most = gritAllowed(); if (have <= most) return; const float by = most / have;
+    for (int i = 0; i < numPads; ++i) if (! locked[(size_t) i] && ! sectionLock[(size_t) i][SecPadFx]) for (auto& s : padFxSet[(size_t) i]) if (! s.locked && gritOf (s) > 0) s.mix = s.mix.load() * by;
+    if (! masterLocked) { for (auto& s : masterFxSet) if (! s.locked && gritOf (s) > 0) s.mix = s.mix.load() * by; }
+}
+
 std::unique_ptr<rig::judge::Contest> KitsmithProcessor::contest (float amount, int howMany, double seconds)
 {
     auto here = std::make_shared<juce::String> (toXml().toString (juce::XmlElement::TextFormat().singleLine())); const auto seed = juce::Random::getSystemRandom().nextInt64();
@@ -147,7 +177,7 @@ std::unique_ptr<rig::judge::Contest> KitsmithProcessor::contest (float amount, i
         return [q, was, amount, seed] (int index, rig::judge::Entry& e)
         {
             if (was == nullptr) return false;
-            q->fromXml (*was); q->ownDice = std::make_unique<juce::Random> (seed + index * 7919); q->undoStack.clear(); q->holdUndo = true; q->rollKit (amount, &e.traits);
+            q->fromXml (*was); q->ownDice = std::make_unique<juce::Random> (seed + index * 7919); q->undoStack.clear(); q->holdUndo = true; q->rollKit (amount, &e.traits); e.against = juce::jmin (30.0f, 14.0f * juce::jmax (0.0f, q->grit() - q->gritAllowed()));
             e.name = q->kitName; e.state = juce::ValueTree ("KIT"); e.state.setProperty ("xml", q->toXml().toString (juce::XmlElement::TextFormat().singleLine()), nullptr); return true;
         };
     }, rig::judge::Job::Beat, howMany, seconds);
