@@ -97,6 +97,7 @@ void FxSettings::set (Fx::Type t, bool resetKnobs)
         const auto& k = Fx::knobs (t);
         for (int i = 0; i < Fx::numKnobs; ++i) knob[(size_t) i] = k[(size_t) i].def;
         mix = Fx::isTail (t) ? 0.3f : 1.0f;
+        rangeOn = false; rangeLo = 200.0f; rangeHi = 6000.0f; rangePart = 0;
     }
 }
 
@@ -106,6 +107,7 @@ void FxSettings::copyFrom (const FxSettings& o)
     for (int i = 0; i < Fx::numKnobs; ++i) knob[(size_t) i] = o.knob[(size_t) i].load();
     mix = o.mix.load();
     on = o.on.load();
+    rangeOn = o.rangeOn.load(); rangeLo = o.rangeLo.load(); rangeHi = o.rangeHi.load(); rangePart = o.rangePart.load();
 }
 
 juce::String FxSettings::toString() const
@@ -113,6 +115,7 @@ juce::String FxSettings::toString() const
     juce::String s = Fx::typeKeys()[juce::jlimit (0, Fx::numTypes - 1, type.load())] + ":";
     for (int i = 0; i < Fx::numKnobs; ++i) s << juce::String (knob[(size_t) i].load(), 4) << (i + 1 < Fx::numKnobs ? "," : "");
     s << "|" << juce::String (mix.load(), 3) << "|" << (on.load() ? 1 : 0) << "|" << (locked ? 1 : 0);
+    if (rangeOn.load() || rangePart.load() != 0) s << "|" << (rangeOn.load() ? 1 : 0) << "," << juce::String (rangeLo.load(), 1) << "," << juce::String (rangeHi.load(), 1) << "," << rangePart.load();
     return s;
 }
 
@@ -129,6 +132,8 @@ void FxSettings::fromString (const juce::String& s)
     if (parts.size() > 1) mix = juce::jlimit (0.0f, 1.0f, parts[1].getFloatValue());
     if (parts.size() > 2) on = parts[2].getIntValue() != 0;
     if (parts.size() > 3) locked = parts[3].getIntValue() != 0;
+    if (const auto r = juce::StringArray::fromTokens (parts.size() > 4 ? parts[4] : juce::String(), ",", ""); r.size() > 3)
+        { rangeOn = r[0].getIntValue() != 0; rangeLo = juce::jlimit (20.0f, 20000.0f, r[1].getFloatValue()); rangeHi = juce::jlimit (20.0f, 20000.0f, r[2].getFloatValue()); rangePart = juce::jlimit (0, 2, r[3].getIntValue()); }
 }
 
 juce::String FxSettings::describe() const
@@ -139,6 +144,8 @@ juce::String FxSettings::describe() const
     const auto& k = Fx::knobs (t);
     s << " (" << Fx::formatKnob (t, 0, knob[0]) << (k[2].choices.isEmpty() ? juce::String() : ", " + Fx::formatKnob (t, 2, knob[2]));
     if (mix.load() < 0.99f) s << ", " << juce::roundToInt (mix.load() * 100.0f) << "% wet";
+    if (rangeOn.load()) s << ", " << juce::roundToInt (rangeLo.load()) << "-" << juce::roundToInt (rangeHi.load()) << " Hz only";
+    if (const int p = rangePart.load(); p != 0) s << (p == 1 ? ", the hits only" : ", what rings only");
     s << ")";
     if (! on.load()) s << " [off]";
     return s;
@@ -155,7 +162,7 @@ float FxUnit::Bq::run (int c, float x) noexcept
 
 void FxUnit::prepare (double sampleRate)
 {
-    sr = sampleRate;
+    sr = sampleRate; portion.prepare (sr, chunk, 64);
     reset();
 }
 
@@ -186,10 +193,23 @@ void FxUnit::reset()
     linePos.fill (0);
     dw = prePos = 0;
     tail = 0;
+    portion.reset();
     for (auto& e : eq) { e.s1[0] = e.s1[1] = e.s2[0] = e.s2[1] = 0.0f; }
 }
 
 void FxUnit::process (const FxSettings& s, float* L, float* R, int n, double bpm) noexcept
+{
+    const bool ranged = s.rangeOn.load (std::memory_order_relaxed), there = s.type.load (std::memory_order_relaxed) != Fx::Off && s.on.load (std::memory_order_relaxed);
+    const float lo = ranged ? s.rangeLo.load (std::memory_order_relaxed) : rig::Portion::lowest, hi = ranged ? s.rangeHi.load (std::memory_order_relaxed) : rig::Portion::highest * 1.1f; const int part = s.rangePart.load (std::memory_order_relaxed);
+    if (! there || ! portion.busy (lo, hi, part)) { run (s, L, R, n, bpm); return; }
+    for (int at = 0; at < n; at += chunk)
+    {
+        const int m = juce::jmin (chunk, n - at); float* ch[2] { L + at, R + at }; juce::AudioBuffer<float> b (ch, 2, m);
+        portion.split (b, m, lo, hi, part); run (s, ch[0], ch[1], m, bpm); portion.join (b, m, 0, s.rangeOnly.load (std::memory_order_relaxed));
+    }
+}
+
+void FxUnit::run (const FxSettings& s, float* L, float* R, int n, double bpm) noexcept
 {
     const int type = s.type.load (std::memory_order_relaxed);
     if (type != lastType) { reset(); lastType = type; }

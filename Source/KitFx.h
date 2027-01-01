@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_basics/juce_audio_basics.h>
+#include "Engine/Portion.h"
 #include <array>
 #include <atomic>
 #include <vector>
@@ -33,6 +34,10 @@ struct FxSettings
     std::array<std::atomic<float>, Fx::numKnobs> knob {};
     std::atomic<float> mix { 1.0f };
     std::atomic<bool> on { true };
+    /** The part of the sound it works on (the rest goes past it): a range from low to high, and 0 all / 1 the hits / 2 what rings. */
+    std::atomic<bool> rangeOn { false }, rangeOnly { false };
+    std::atomic<float> rangeLo { 200.0f }, rangeHi { 6000.0f };
+    std::atomic<int> rangePart { 0 };
     bool locked = false;   // the dice leave it (message thread)
     void set (Fx::Type, bool resetKnobs = true);
     void copyFrom (const FxSettings&);
@@ -56,6 +61,8 @@ public:
     bool ringing() const noexcept { return tail > 0; }
 
 private:
+    void run (const FxSettings&, float* L, float* R, int n, double bpm) noexcept;
+    rig::Portion portion; static constexpr int chunk = 256;
     double sr = 48000.0;
     int lastType = -1;
     bool hitFlag = false;

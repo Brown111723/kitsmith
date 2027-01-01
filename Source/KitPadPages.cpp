@@ -1,3 +1,4 @@
+#include "UI/RangeStrip.h"
 #include "KitsmithEditor.h"
 
 namespace ts::kitui
@@ -157,12 +158,12 @@ public:
         dice.roll = [this] (float a) { ed.proc.rollFx (pad(), slot, a); ed.rebuild(); ed.hit (ed.selected, 0.85f); }; dice.locked = [this] { return set().locked; }; dice.lock = [this] { set().locked = ! set().locked; ed.touched(); }; addAndMakeVisible (dice);
     }
     int pad() const { return master ? -1 : ed.selected; } kit::FxSettings& set() { return master ? ed.proc.masterFx (slot) : ed.proc.padFx (ed.selected, slot); }
-    void build() { turns.clear(); const auto t = (kit::Fx::Type) set().type.load(); type.text = t == kit::Fx::Off ? juce::String ("Choose an effect") : kit::Fx::typeNames()[(int) t]; const bool any = t != kit::Fx::Off; light.setVisible (any); light.on = set().on.load(); light.text = light.on ? "On" : "Off"; if (any) for (int k = 0; k < 5; ++k) addAndMakeVisible (turns.add (new Turn (ed, valFx (ed.proc, pad(), slot, k == 4 ? -1 : k), master ? KitsmithEditor::accent() : wave, 50))); resized(); repaint(); }
+    void build() { turns.clear(); const auto t = (kit::Fx::Type) set().type.load(); type.text = t == kit::Fx::Off ? juce::String ("Choose an effect") : kit::Fx::typeNames()[(int) t]; const bool any = t != kit::Fx::Off; light.setVisible (any); light.on = set().on.load(); light.text = light.on ? "On" : "Off"; if (any) for (int k = 0; k < 5; ++k) addAndMakeVisible (turns.add (new Turn (ed, valFx (ed.proc, pad(), slot, k == 4 ? -1 : k), master ? KitsmithEditor::accent() : wave, 42))); range.reset(); if (any) { auto& f = set(); range = std::make_unique<rig::RangeStrip> (rig::RangeStrip::Of { f.rangeOn, f.rangeLo, f.rangeHi, f.rangePart, f.rangeOnly }, master ? KitsmithEditor::accent() : wave); range->begin = [this] { ed.proc.checkpoint(); }; range->edited = [this] { ed.touched(); }; addAndMakeVisible (*range); } resized(); repaint(); }
     void menu() { juce::PopupMenu m; const auto cur = set().type.load(); juce::Component::SafePointer<Slot> s (this); for (int i = 0; i < kit::Fx::numTypes; ++i) { m.addItem (i == 0 ? juce::String ("Nothing") : kit::Fx::typeNames()[i], true, cur == i, [s, i] { if (s != nullptr) { s->ed.proc.checkpoint(); s->ed.proc.setFxType (s->pad(), s->slot, (kit::Fx::Type) i); s->ed.rebuild(); s->ed.hit (s->ed.selected, 0.85f); } }); if (i == 0) m.addSeparator(); } m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&type)); }
     void paint (juce::Graphics& g) override { card (g, getLocalBounds().toFloat(), 9, col::raised); label (g, juce::String (slot + 1), { 12, 12, 16, 30 }, 13, true, soft); if (set().type.load() == kit::Fx::Off) label (g, "Empty", { 0, 60, (float) getWidth(), (float) getHeight() - 70 }, 13, false, col::dim, juce::Justification::centred); }
-    void resized() override { const int w = getWidth(); type.setBounds (30, 11, juce::jmin (160, w - 160), 32); light.setBounds (type.getRight() + 6, 11, 40, 32); dice.setBounds (w - 66, 11, 56, 32); const int n = 3, cw = (w - 20) / n; for (int k = 0; k < turns.size(); ++k) turns[k]->setBounds (10 + (k % n) * cw + (k >= n ? cw / 2 : 0), 50 + (k / n) * 94, cw, 88); }
+    void resized() override { const int w = getWidth(); type.setBounds (30, 11, juce::jmin (160, w - 160), 32); light.setBounds (type.getRight() + 6, 11, 40, 32); dice.setBounds (w - 66, 11, 56, 32); const int n = 3, cw = (w - 20) / n; for (int k = 0; k < turns.size(); ++k) turns[k]->setBounds (10 + (k % n) * cw + (k >= n ? cw / 2 : 0), 46 + (k / n) * 78, cw, 75); if (range != nullptr) range->setBounds (10, getHeight() - 40, w - 20, 32); }
 private:
-    KitsmithEditor& ed; bool master; int slot; Press type { "", true }, light { "On" }; Dice dice { "this effect" }; juce::OwnedArray<Turn> turns;
+    KitsmithEditor& ed; bool master; int slot; Press type { "", true }, light { "On" }; Dice dice { "this effect" }; juce::OwnedArray<Turn> turns; std::unique_ptr<rig::RangeStrip> range;
 };
 /** Every pad's effects at once, each under its pad: click one to work on it, drag it to another pad to put a copy there. */
 class AllFx : public juce::Component, public juce::TooltipClient
@@ -178,7 +179,7 @@ public:
         {
             const auto r = tile (i, k); const auto& f = ed.proc.padFx (i, k); const auto t = (kit::Fx::Type) f.type.load(); const bool any = t != kit::Fx::Off, on = f.on.load(), here = i == ed.selected, h = over == std::pair { i, k };
             card (g, r, 6, any ? here ? juce::Colour (0xff27303A) : col::raised : h ? col::raised : well.withAlpha (0.5f)); if (h) { g.setColour (dragging ? wave : col::line2.brighter (0.4f)); g.drawRoundedRectangle (r.reduced (0.75f), 6, 1.5f); }
-            if (any) { g.setColour (on ? ed.padColour (i) : col::dim); g.fillRoundedRectangle (r.getX(), r.getY() + 6, 3, r.getHeight() - 12, 1.5f); label (g, kit::Fx::typeNames()[(int) t], r.withTrimmedLeft (9).withTrimmedRight (3), 11, true, on ? col::text : col::dim); }
+            if (any) { g.setColour (on ? ed.padColour (i) : col::dim); g.fillRoundedRectangle (r.getX(), r.getY() + 6, 3, r.getHeight() - 12, 1.5f); label (g, kit::Fx::typeNames()[(int) t], r.withTrimmedLeft (9).withTrimmedRight (3), 11, true, on ? col::text : col::dim); rig::drawRangeMark (g, { r.getX() + 9, r.getBottom() - 5, r.getWidth() - 14, 2 }, f.rangeOn.load(), f.rangeLo.load(), f.rangeHi.load(), f.rangePart.load(), ed.padColour (i)); }
             else { g.setColour (h ? soft : col::line2); const auto c = r.getCentre(); g.fillRect (c.x - 4, c.y - 0.75f, 8.0f, 1.5f); g.fillRect (c.x - 0.75f, c.y - 4, 1.5f, 8.0f); }
         }
     }

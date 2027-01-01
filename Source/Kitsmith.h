@@ -243,6 +243,9 @@ public:
     //--- the family: others can match it, and it can match them (Rigsmith's Engine/Kin.h) ---------------
     juce::String kinName() const override { return (getTrack().isNotEmpty() ? getTrack() : "Kitsmith " + juce::String (kinId)) + ": " + kitName; }
     juce::ValueTree kinSound() override;
+    juce::String kinGuess() const override { return "Drums"; }
+    bool kinCanBe (const juce::String& role) const override { return role == "Drums"; }
+    bool kinGrow (const juce::ValueTree& from, const juce::String& name, const juce::String&, float amount) override { return matchTo (from, name, amount); }
     void updateTrackProperties (const TrackProperties& t) override { setTrack (t.name.value_or (juce::String())); }
     /** Makes the kit belong with another sound (a SOUND): the browser's kind of kit, or this one's shape, made of the other's
         wave, materials and dirts. amount: 0 close, 1 a distant cousin. One step to undo; false if nothing could change. */

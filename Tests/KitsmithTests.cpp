@@ -52,6 +52,14 @@ static std::vector<Note> groove() { std::vector<Note> v; for (int s = 0; s < 32;
 
 /** The rhythm, played by itself for a while. */
 static Take pattern (K& k, double secs) { k.playPattern (true); const auto t = play (k, {}, secs); k.playPattern (false); return t; }
+static void round16()
+{
+    // a range on a pad's effect: saved in its text, and only what is inside it goes through
+    kit::FxSettings f, g; f.set (kit::Fx::Clipper); f.rangeOn = true; f.rangeLo = 400; f.rangeHi = 3000; f.rangePart = 2; g.fromString (f.toString()); check (g.rangeOn.load() && std::abs (g.rangeLo.load() - 400) < 1 && g.rangePart.load() == 2 && g.describe().contains ("400-3000 Hz only, what rings only"), "an effect's range is kept: " + g.describe()); g.set (kit::Fx::Drive); check (! g.rangeOn.load() && g.rangePart.load() == 0, "and another effect starts on everything");
+    auto through = [] (float hz) { kit::FxSettings s; s.set (kit::Fx::EQ); s.rangeOn = true; s.rangeLo = 400; s.rangeHi = 3000; s.mix = 0; kit::FxUnit u; u.prepare (48000); u.prepareFor (kit::Fx::EQ); double a = 0, b = 0; float l[512], r[512]; s.mix = 1; for (int q = 0; q < 4; ++q) s.knob[(size_t) q] = juce::String (kit::Fx::knobs (kit::Fx::EQ)[(size_t) q].name) == "Mid" ? -12.0f : kit::Fx::knobs (kit::Fx::EQ)[(size_t) q].def;
+        for (int k = 0; k < 90; ++k) { for (int i = 0; i < 512; ++i) l[i] = r[i] = 0.4f * std::sin (6.2831853f * hz * (float) (k * 512 + i) / 48000.0f); if (k > 40) for (float v : l) a += v * v; u.process (s, l, r, 512, 120); if (k > 40) for (float v : l) b += v * v; } return 10 * std::log10 (b / a); };
+    const double in = through (800), below = through (80), above = through (9000); check (in < -3 && std::abs (below) < 0.3 && std::abs (above) < 0.3, "only what is inside it goes in (80 Hz " + juce::String (below, 1) + ", 800 Hz " + juce::String (in, 1) + ", 9 kHz " + juce::String (above, 1) + " dB)");
+}
 static void round15()
 {
     {
@@ -124,7 +132,7 @@ int main (int argc, char** argv)
             const auto best = c->best (3); const auto w = ui::BestOf::describe (best); int n = 0; for (auto& e : best) { k.put (e); k.rollPattern (0.6f); const auto t = pattern (k, 8.0); juce::StringArray fx, own; for (int i = 0; i < 16; ++i) { for (int z = 0; z < 3; ++z) if (k.padFx (i, z).type.load() != 0) fx.add (kit::Fx::typeNames()[k.padFx (i, z).type.load()]); for (auto& l : k.getLayers (i)) if (kit::cutPath (l.source).isNotEmpty()) own.add (k.getPad (i).name + "=" + l.name()); } std::cout << "  " << w[n++] << " " << juce::String (e.score, 0) << " (" << e.traits.text() << ") " << e.name << ", " << k.getPattern().name << ", fx: " << fx.joinIntoString (" ") << " | own: " << own.joinIntoString (", ") << (t.finite && t.peak < 2 && t.loud > -30 ? "" : "  BROKEN") << std::endl; wav (t, out.getChildFile (juce::String (q + 1) + "-" + juce::String (n) + ".wav")); } }
         return 0;
     }
-    if (args.contains ("--new")) { round15(); std::cout << good << " passed, " << bad << " failed" << std::endl; return bad; }
+    if (args.contains ("--new")) { round15(); round16(); std::cout << good << " passed, " << bad << " failed" << std::endl; return bad; }
     if (args.contains ("--trim"))
     {
         juce::String inc ("// from KitsmithTests --trim: each drum as loud as the others\nstatic const DrumTrim drumTrims[] = {\n");
@@ -226,6 +234,6 @@ int main (int argc, char** argv)
         k.browserFilter.category = "Trailer Ensemble"; check (k.matchTo (other.kinSound(), other.kinName(), 0.8f) && play (k, groove(), 2.0).loud > -28, "and a kind of kit chosen in the browser"); const auto s = k.kinSound(); juce::String err; rig::LayerBlock b; check (b.loadWave (rig::kin::cut (s, k.kinName()), err) && b.wave()->frames == 24 && ! rig::kin::partsOf (s, "layer").empty(), "a kit can be matched too");
         K rec; rec.loadFactoryKit ("Wreckage"); check (rig::kin::cut (rec.kinSound(), rec.kinName()).startsWith ("cut:"), "even a recorded one");
     }
-    round15();
+    round15(); round16();
     std::cout << good << " passed, " << bad << " failed" << std::endl; return bad == 0 ? 0 : 1;
 }

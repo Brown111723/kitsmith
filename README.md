@@ -23,7 +23,7 @@ aggressive.
   or with the song, and drags onto a track as MIDI.
 - **Loops**: slice one across the pads. Its drums are sorted onto the kick, the snare, the hats; its rhythm goes in the pattern,
   feel and all, to change as you like. Or take only the rhythm, or only the drums.
-- **Effects**: every pad's side by side; three on every pad, four on the kit, from fourteen kinds, and ready-made chains.
+- **Effects**: every pad's side by side; three on every pad, four on the kit, from fourteen kinds, and ready-made chains. Each can work on a range of the sound only, or only on its hits or what rings after them.
 - **Dice and locks** on everything. Where you click a dice is how far it goes: a nudge at its left edge, anything at its
   right. A new kit comes out as loud as the others. And undo.
 - **Match** makes a kit that belongs with another sound: any Synsmith, Kitsmith or Rigsmith open in the same program. The drums are

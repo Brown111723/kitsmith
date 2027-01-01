@@ -164,7 +164,7 @@ void MatchButton::go (const juce::String& to, float a)
 }
 void MatchButton::menu (float a)
 {
-    juce::PopupMenu m; juce::Component::SafePointer<MatchButton> s (this); const auto now = target(); m.addSectionHeader ("Make a kit that belongs with"); bool any = false;
+    juce::PopupMenu m; juce::Component::SafePointer<MatchButton> s (this); const auto now = target(); m.addItem ("Whole song: a family of sounds...", [s] { if (s != nullptr) s->ed.showFamily (true); }); m.addSectionHeader ("Make a kit that belongs with"); bool any = false;
     for (auto* o : rig::kin::all()) if (o != &ed.proc && ! o->kinPlaysOnly()) { any = true; const auto t = "open:" + juce::String (o->kinId); m.addItem (o->kinName(), true, t == now, [s, t, a] { if (s != nullptr) s->go (t, a); }); } if (! any) m.addItem ("(no other Synsmith, Kitsmith or Rigsmith is open)", false, false, [] {});
     if (const auto k = rig::kin::kept(); ! k.isEmpty()) { m.addSeparator(); for (auto& n : k) m.addItem (n, true, "kept:" + n == now, [s, n, a] { if (s != nullptr) s->go ("kept:" + n, a); }); }
     m.addSeparator(); m.addItem ("Keep this kit, to match later", [s] { if (s != nullptr) { auto& p = s->ed.proc; s->ed.say (rig::kin::keep (p.kinSound(), p.kitName) ? "Kept " + p.kitName : juce::String ("Nothing to keep")); } }); m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (220));

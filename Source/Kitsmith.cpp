@@ -1095,11 +1095,11 @@ void KitsmithProcessor::fromXml (const juce::XmlElement& x)
     ++version;
 }
 
-void KitsmithProcessor::getStateInformation (juce::MemoryBlock& mb) { auto x = toXml(); x.setAttribute ("kin", uid()); copyXmlToBinary (x, mb); }
+void KitsmithProcessor::getStateInformation (juce::MemoryBlock& mb) { auto x = toXml(); x.setAttribute ("kin", uid()); x.setAttribute ("family", family()); copyXmlToBinary (x, mb); }
 
 void KitsmithProcessor::setStateInformation (const void* data, int size)
 {
-    if (auto x = getXmlFromBinary (data, size)) { setUid (x->getStringAttribute ("kin")); fromXml (*x); }
+    if (auto x = getXmlFromBinary (data, size)) { setUid (x->getStringAttribute ("kin")); setFamily (x->getStringAttribute ("family")); fromXml (*x); }
 }
 
 bool KitsmithProcessor::saveKit (const juce::File& f)

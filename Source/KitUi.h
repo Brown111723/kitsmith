@@ -76,6 +76,7 @@ class MatchButton : public juce::Component, public juce::TooltipClient
 {
 public:
     explicit MatchButton (KitsmithEditor& e) : ed (e) {}
+    void open() { menu (0.35f); }
     void paint (juce::Graphics&) override; void mouseDown (const juce::MouseEvent&) override; juce::String getTooltip() override;
     void mouseMove (const juce::MouseEvent&) override { repaint(); } void mouseExit (const juce::MouseEvent&) override { repaint(); }
     juce::String target() const;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "KitUi.h"
+#include "Family/FamilyPanel.h"
 
 namespace ts
 {
@@ -33,6 +34,8 @@ public:
     void itemDropped (const SourceDetails& d) override { dropFiles ({ d.description.toString().fromFirstOccurrenceOf ("file|", false, false) }, padAt (d.localPosition)); }
 
     KitsmithProcessor& proc;
+    /** Match for a whole song. */
+    void showFamily (bool);
     int selected = 0, layer = 0;
     juce::Colour padColour (int pad) const { return kitPadColour (proc, pad); }
     void select (int pad, bool play = false);
@@ -78,6 +81,7 @@ private:
     kitui::Dice everything { "a whole kit" };
     kitui::MatchButton matcher { *this };
     ui::BestOf bestOf;
+    std::unique_ptr<ui::FamilyPanel> familyPanel;
     std::unique_ptr<kitui::Picker> picker;
     struct Tips : juce::TooltipWindow { using juce::TooltipWindow::TooltipWindow; juce::String getTipFor (juce::Component& c) override { return on() ? juce::TooltipWindow::getTipFor (c) : juce::String(); } static bool& on(); } tips { this, 600 };
     std::unique_ptr<juce::Component> previewPanel;   // before the chooser: it outlives the dialog that shows it

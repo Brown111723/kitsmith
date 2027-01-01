@@ -117,6 +117,7 @@ void KitsmithEditor::resized()
 }
 bool KitsmithEditor::keyPressed (const juce::KeyPress& k)
 {
+    if (familyPanel != nullptr && k.getModifiers().isCommandDown()) return false;    // (a family is the song's to take back)
     const auto cmd = juce::ModifierKeys::commandModifier;
     if (k == juce::KeyPress ('z', cmd, 0)) { undoBtn.onClick(); return true; } if (k == juce::KeyPress ('y', cmd, 0) || k == juce::KeyPress ('z', cmd | juce::ModifierKeys::shiftModifier, 0)) { redoBtn.onClick(); return true; }
     if (k == juce::KeyPress::escapeKey && picker != nullptr) { closePicker(); return true; }
@@ -133,6 +134,12 @@ void KitsmithEditor::rebuild()
 {
     layer = juce::jlimit (0, juce::jmax (0, (int) proc.getLayers (selected).size() - 1), layer); sig = signature(); lastVersion = proc.version.load();
     for (auto& pg : pages) pg->build(); name.setText (proc.kitName); content.repaint(); strip->repaint();
+}
+void KitsmithEditor::showFamily (bool on)
+{
+    if (! on) { if (auto* f = familyPanel.release()) { f->setVisible (false); juce::MessageManager::callAsync ([f] { delete f; }); } return; }
+    closePicker(); familyPanel = std::make_unique<ui::FamilyPanel> (static_cast<rig::kin::Member&> (proc)); familyPanel->onClose = [this] { showFamily (false); }; familyPanel->onThisSound = [this] { showFamily (false); matcher.open(); };
+    content.addAndMakeVisible (*familyPanel); familyPanel->setTopLeftPosition (W - 12 - ui::FamilyPanel::W, 52); familyPanel->toFront (false);
 }
 void KitsmithEditor::timerCallback()
 {
